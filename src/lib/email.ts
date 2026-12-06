@@ -86,7 +86,7 @@ function sectionDivider() {
 }
 
 function sectionLabel(text: string, opts?: { first?: boolean }) {
-  const topPad = opts?.first ? "2px" : "24px";
+  const topPad = opts?.first ? "2px" : "14px";
   return `${opts?.first ? "" : sectionDivider()}
   <tr>
     <td style="padding:${topPad} 2px 12px 2px;">
@@ -146,27 +146,35 @@ function trafficBadge(approxTraffic: string) {
   return `<span style="display:inline-block;margin-left:8px;font-size:11px;font-weight:700;letter-spacing:0.02em;color:#0f766e;background:#ecfdf5;border-radius:999px;padding:2px 8px;vertical-align:middle;">${escapeHtml(approxTraffic)}</span>`;
 }
 
-function renderTrendRows(items: BriefTrendItem[]) {
-  if (items.length === 0) {
-    return `<tr><td style="padding:8px 0;font-size:14px;color:#94a3b8;font-style:italic;">No trends available.</td></tr>`;
+/** Trends with a description or headline explain themselves; bare search terms do not. */
+export function splitTrendItems(items: BriefTrendItem[]) {
+  const withContext: BriefTrendItem[] = [];
+  const bare: BriefTrendItem[] = [];
+  for (const item of items) {
+    const hasContext = Boolean(item.descriptionEn?.trim() || (item.newsTitleEn || item.newsTitle || "").trim());
+    (hasContext ? withContext : bare).push(item);
   }
+  return { withContext, bare };
+}
 
+function renderTrendRows(items: BriefTrendItem[]) {
   return items
-    .map((item) => {
+    .map((item, index) => {
       const description = item.descriptionEn?.trim();
       const news = trendNewsLine(item);
+      const border = index === 0 ? "" : "border-top:1px solid #f1f5f9;";
       return `<tr>
-        <td style="padding:12px 0;border-bottom:1px solid #f1f5f9;vertical-align:top;">
+        <td style="padding:11px 0;${border}vertical-align:top;">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
             <tr>
-              <td style="width:34px;vertical-align:top;font-size:12px;font-weight:800;color:#64748b;padding-top:3px;">#${item.rank}</td>
+              <td style="width:30px;vertical-align:top;font-size:12px;font-weight:800;color:#94a3b8;padding-top:2px;">${item.rank}</td>
               <td style="vertical-align:top;">
-                <div style="font-size:15px;line-height:1.45;font-weight:700;color:#0f172a;">
+                <div style="font-size:15px;line-height:1.4;font-weight:700;color:#0f172a;">
                   ${trendDisplayTitle(item)}
                   ${trafficBadge(item.approxTraffic)}
                 </div>
-                ${description ? `<div style="margin-top:5px;font-size:14px;line-height:1.55;color:#334155;">${escapeHtml(description)}</div>` : ""}
-                ${news ? `<div style="margin-top:5px;font-size:13px;line-height:1.5;color:#64748b;">${news}</div>` : ""}
+                ${description ? `<div style="margin-top:4px;font-size:14px;line-height:1.5;color:#334155;">${escapeHtml(description)}</div>` : ""}
+                ${news ? `<div style="margin-top:4px;font-size:13px;line-height:1.45;color:#64748b;">${news}</div>` : ""}
               </td>
             </tr>
           </table>
@@ -176,53 +184,50 @@ function renderTrendRows(items: BriefTrendItem[]) {
     .join("");
 }
 
+function renderBareTrends(items: BriefTrendItem[], hasRows: boolean) {
+  if (items.length === 0) return "";
+  const list = items
+    .map(
+      (item) =>
+        `<span style="white-space:nowrap;"><span style="color:#94a3b8;font-weight:700;">${item.rank}</span>&nbsp;${trendDisplayTitle(item)}</span>`,
+    )
+    .join(`<span style="color:#cbd5e1;"> &nbsp;·&nbsp; </span>`);
+  return `<tr>
+    <td style="padding:${hasRows ? "11px 0 2px" : "4px 0 2px"};${hasRows ? "border-top:1px solid #f1f5f9;" : ""}font-size:13px;line-height:1.9;color:#334155;">
+      <span style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#64748b;">${hasRows ? "Also trending" : "Trending"}</span>&nbsp;&nbsp;${list}
+    </td>
+  </tr>`;
+}
+
 function renderFullTrendSection(region: {
   id: string;
   label: string;
   items: BriefTrendItem[];
 }) {
   const accent = TREND_ACCENTS[region.id] ?? "#475569";
+  const { withContext, bare } = splitTrendItems(region.items);
+  const body =
+    region.items.length === 0
+      ? `<tr><td style="padding:8px 0;font-size:14px;color:#94a3b8;font-style:italic;">No trends available.</td></tr>`
+      : `${renderTrendRows(withContext)}${renderBareTrends(bare, withContext.length > 0)}`;
   return `
       <tr>
-        <td style="padding:0 0 14px 0;">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #dbe3ec;border-radius:16px;overflow:hidden;">
+        <td style="padding:0 0 12px 0;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #dbe3ec;border-radius:14px;">
             <tr>
-              <td style="padding:14px 18px;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
+              <td style="padding:12px 18px 4px 18px;">
                 <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${accent};margin-right:8px;vertical-align:middle;"></span>
-                <span style="font-size:15px;font-weight:700;color:#0f172a;vertical-align:middle;">${escapeHtml(region.label)}</span>
-                <span style="margin-left:8px;font-size:12px;color:#94a3b8;vertical-align:middle;">Top ${region.items.length || 10}</span>
+                <span style="font-size:14px;font-weight:800;color:#0f172a;vertical-align:middle;">${escapeHtml(region.label)}</span>
               </td>
             </tr>
             <tr>
-              <td style="padding:2px 18px 8px 18px;">
-                <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${renderTrendRows(region.items)}</table>
+              <td style="padding:2px 18px 10px 18px;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${body}</table>
               </td>
             </tr>
           </table>
         </td>
       </tr>`;
-}
-
-function renderMarketsCta(url: string | null) {
-  if (!url) return "";
-
-  return `<tr>
-    <td style="padding:0 0 14px 0;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:linear-gradient(135deg,#ecfdf5 0%,#eff6ff 100%);border:1px solid #99f6e4;border-radius:16px;overflow:hidden;">
-        <tr>
-          <td style="padding:20px 22px;">
-            <div style="font-size:11px;font-weight:800;letter-spacing:0.1em;text-transform:uppercase;color:#0f766e;margin:0 0 7px 0;">Full markets brief</div>
-            <div style="font-size:15px;line-height:1.6;color:#334155;margin:0 0 15px 0;">
-              Fear &amp; greed, insider trades, whale watch, TradingView charts, ticker notes, and earnings — open the hosted page.
-            </div>
-            <a href="${escapeHtml(url)}" style="display:inline-block;background:#0f766e;color:#ffffff;font-size:14px;font-weight:800;text-decoration:none;border-radius:10px;padding:11px 18px;">
-              Open full markets brief →
-            </a>
-          </td>
-        </tr>
-      </table>
-    </td>
-  </tr>`;
 }
 
 function percentColor(percent: number, available: boolean) {
@@ -239,102 +244,63 @@ function redditWindowLabel(window: RedditWindow) {
   return "Hot";
 }
 
-const REDDIT_POSTS_PER_ROW = 3;
-/** Intrinsic size hint; CSS `width:100%` scales thumbs to fill each grid cell. */
-const REDDIT_THUMB_ATTR_SIZE = 200;
-const REDDIT_CELL_PAD = 3;
+/** Email shows the top image posts in one row and a few text-only titles per subreddit. */
+export const REDDIT_EMAIL_IMAGES = 3;
+export const REDDIT_EMAIL_TEXT_POSTS = 3;
+/** Intrinsic size hint; CSS `width:100%` scales thumbs to fill each cell. */
+const REDDIT_THUMB_ATTR_SIZE = 240;
+/** Fixed tile height crops tall photos so each row lines up; landscape images sit on a neutral fill. */
+const REDDIT_TILE_HEIGHT = 190;
 
-function renderRedditTextCard(post: RedditSubFeed["posts"][number]) {
-  return `<a href="${escapeHtml(post.permalink)}" style="display:block;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px;font-size:13px;line-height:18px;font-weight:600;color:#0f172a;text-decoration:none;overflow-wrap:break-word;">${escapeHtml(post.title)}</a>`;
-}
-
-function renderRedditPostCell(post: RedditSubFeed["posts"][number]) {
-  if (!post.thumbnail) {
-    return `<td width="33.33%" style="width:33.33%;padding:${REDDIT_CELL_PAD}px;vertical-align:top;">${renderRedditTextCard(post)}</td>`;
+function renderRedditImageCell(post: RedditSubFeed["posts"][number] | undefined) {
+  if (!post?.thumbnail) {
+    return `<td width="33.33%" style="width:33.33%;padding:4px;"></td>`;
   }
-
-  const thumb = `<img src="${escapeHtml(post.thumbnail)}" width="${REDDIT_THUMB_ATTR_SIZE}" height="${REDDIT_THUMB_ATTR_SIZE}" alt="" style="display:block;width:100%;max-width:100%;height:auto;border:1px solid #e2e8f0;border-radius:8px;outline:none;text-decoration:none;" />`;
-  return `<td width="33.33%" style="width:33.33%;padding:${REDDIT_CELL_PAD}px;vertical-align:top;">
-      <a href="${escapeHtml(post.permalink)}" style="text-decoration:none;">${thumb}</a>
-      <div style="padding:6px 2px 2px 2px;">
-        <a href="${escapeHtml(post.permalink)}" style="display:block;font-size:12px;line-height:16px;font-weight:600;color:#0f172a;text-decoration:none;overflow-wrap:break-word;">${escapeHtml(post.title)}</a>
-      </div>
+  return `<td width="33.33%" style="width:33.33%;padding:4px;vertical-align:top;">
+      <a href="${escapeHtml(post.permalink)}" style="text-decoration:none;"><div class="reddit-tile" style="height:${REDDIT_TILE_HEIGHT}px;overflow:hidden;border-radius:10px;background:#f1f5f9;"><img src="${escapeHtml(post.thumbnail)}" width="${REDDIT_THUMB_ATTR_SIZE}" height="${REDDIT_THUMB_ATTR_SIZE}" alt="" style="display:block;width:100%;max-width:100%;height:auto;border:0;outline:none;text-decoration:none;" /></div></a>
+      <a href="${escapeHtml(post.permalink)}" style="display:block;padding:6px 2px 0 2px;font-size:12px;line-height:16px;font-weight:600;color:#0f172a;text-decoration:none;overflow-wrap:break-word;">${escapeHtml(post.title)}</a>
     </td>`;
 }
 
-function renderRedditPostGrid(posts: RedditSubFeed["posts"]) {
-  if (posts.length === 0) {
-    return `<tr><td style="padding:8px 0;font-size:12px;color:#94a3b8;font-style:italic;">No posts available.</td></tr>`;
-  }
-
-  if (posts.every((post) => !post.thumbnail)) {
-    return posts
-      .map((post) => `<tr><td style="padding:3px 4px;">${renderRedditTextCard(post)}</td></tr>`)
-      .join("");
-  }
-
-  const rows: string[] = [];
-  for (let i = 0; i < posts.length; i += REDDIT_POSTS_PER_ROW) {
-    const slice = posts.slice(i, i + REDDIT_POSTS_PER_ROW);
-    const cells = slice.map((post) => renderRedditPostCell(post));
-    while (cells.length < REDDIT_POSTS_PER_ROW) {
-      cells.push(`<td width="33.33%" style="width:33.33%;padding:${REDDIT_CELL_PAD}px;"></td>`);
-    }
-    rows.push(`<tr>${cells.join("")}</tr>`);
-  }
-  return rows.join("");
+function renderRedditSubCard(feed: RedditSubFeed) {
+  const images = feed.posts.filter((post) => post.thumbnail).slice(0, REDDIT_EMAIL_IMAGES);
+  const texts = feed.posts.filter((post) => !post.thumbnail).slice(0, REDDIT_EMAIL_TEXT_POSTS);
+  const imageRow = images.length
+    ? `<tr><td style="padding:2px 10px 6px 10px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;"><tr>
+          ${Array.from({ length: REDDIT_EMAIL_IMAGES }, (_, i) => renderRedditImageCell(images[i])).join("")}
+        </tr></table>
+      </td></tr>`
+    : "";
+  const textRows = texts
+    .map(
+      (post, index) => `<tr><td style="padding:${index === 0 && images.length ? "8px" : "6px"} 16px 6px 16px;${index === 0 && images.length ? "border-top:1px solid #f1f5f9;" : ""}">
+        <a href="${escapeHtml(post.permalink)}" style="font-size:14px;line-height:1.45;font-weight:600;color:#0f172a;text-decoration:none;overflow-wrap:break-word;">${escapeHtml(post.title)}</a>
+      </td></tr>`,
+    )
+    .join("");
+  const empty =
+    !imageRow && !textRows
+      ? `<tr><td style="padding:6px 16px 10px;font-size:13px;color:#94a3b8;font-style:italic;">No posts available.</td></tr>`
+      : "";
+  return `<tr>
+    <td style="padding:0 0 12px 0;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #dbe3ec;border-radius:14px;">
+        <tr>
+          <td style="padding:12px 16px 6px 16px;">
+            <a href="https://www.reddit.com/${escapeHtml(feed.label)}/top/?t=${feed.window === "week" ? "week" : "day"}" style="font-size:14px;font-weight:800;color:#0f172a;text-decoration:none;">${escapeHtml(feed.label)}</a>
+            <span style="margin-left:6px;font-size:12px;color:#94a3b8;">${escapeHtml(redditWindowLabel(feed.window))}</span>
+          </td>
+        </tr>
+        ${imageRow}${textRows}${empty}
+        <tr><td style="height:6px;line-height:6px;font-size:1px;">&nbsp;</td></tr>
+      </table>
+    </td>
+  </tr>`;
 }
 
-function renderRedditSubColumn(feed: RedditSubFeed) {
-  return `
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
-      <tr>
-        <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">
-          <span style="font-size:13px;font-weight:700;color:#0f172a;vertical-align:middle;">${escapeHtml(feed.label)}</span>
-          <span style="margin-left:6px;font-size:11px;color:#94a3b8;vertical-align:middle;">${escapeHtml(redditWindowLabel(feed.window))}</span>
-        </td>
-      </tr>
-      <tr>
-        <td style="padding:5px 5px 8px 5px;">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${renderRedditPostGrid(feed.posts)}</table>
-        </td>
-      </tr>
-    </table>`;
-}
-
-/** Pair subreddit cards into a 2-column grid to keep the email shorter. */
 function renderRedditSection(feeds: RedditSubFeed[]) {
-  if (feeds.length === 0) {
-    return `<tr>
-      <td style="padding:0 0 14px 0;">
-        <div style="font-size:14px;line-height:1.5;color:#94a3b8;font-style:italic;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;">
-          No Reddit posts available.
-        </div>
-      </td>
-    </tr>`;
-  }
-
-  const rows: string[] = [];
-  for (let i = 0; i < feeds.length; i += 2) {
-    const left = feeds[i];
-    const right = feeds[i + 1];
-    rows.push(`<tr>
-      <td style="padding:0 0 12px 0;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-          <tr>
-            <td class="stack-col" width="50%" style="width:50%;padding:0 4px 0 0;vertical-align:top;">
-              ${left ? renderRedditSubColumn(left) : ""}
-            </td>
-            <td class="stack-col" width="50%" style="width:50%;padding:0 0 0 4px;vertical-align:top;">
-              ${right ? renderRedditSubColumn(right) : ""}
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>`);
-  }
-
-  return rows.join("");
+  return feeds.filter((feed) => feed.posts.length > 0).map(renderRedditSubCard).join("");
 }
 
 function deltaColor(delta: number | null) {
@@ -367,216 +333,86 @@ function siteAccent(label: string) {
   return accents[hash] ?? accents[0];
 }
 
-function renderHeroKpi(
-  label: string,
-  value: string,
-  delta: number | null,
-  first = false,
-) {
-  return `<td width="33.33%" style="width:33.33%;padding:10px 6px 8px;vertical-align:top;text-align:center;${first ? "" : "border-left:1px solid #e2e8f0;"}">
-    <div style="font-size:11px;line-height:15px;font-weight:600;color:#64748b;">${escapeHtml(label)}</div>
-    <div style="margin-top:3px;line-height:26px;white-space:nowrap;"><span style="font-size:22px;font-weight:700;color:#0f172a;vertical-align:middle;">${escapeHtml(value)}</span><span style="margin-left:6px;font-size:12px;font-weight:700;color:${deltaColor(delta)};vertical-align:middle;">${escapeHtml(formatDeltaPercent(delta))}</span></div>
-  </td>`;
-}
-
-function renderSecondaryMetric(label: string, value: string) {
-  return `<td width="50%" style="width:50%;padding:8px 6px;text-align:center;font-size:12px;line-height:18px;color:#64748b;">
-    ${escapeHtml(label)}&nbsp; <strong style="color:#334155;white-space:nowrap;">${escapeHtml(value)}</strong>
-  </td>`;
-}
-
-/** Email-safe 7-day users bar chart (HTML tables, no images). */
-function renderUsersBarChart(
-  series: SiteAnalytics["dailySeries"],
-  accent: ReturnType<typeof siteAccent>,
-) {
-  const points = series.length > 0 ? series : [];
-  if (points.length === 0) {
-    return `<div style="font-size:12px;color:#94a3b8;font-style:italic;">No trend data.</div>`;
-  }
-
-  const maxUsers = Math.max(...points.map((p) => p.activeUsers), 1);
-  const barMaxHeight = 56;
-  const colPct = `${(100 / points.length).toFixed(2)}%`;
-  const colWidthAttr = String(Math.floor(100 / points.length));
-
-  const counts = points
-    .map((point) => {
-      return `<td width="${colWidthAttr}%" style="width:${colPct};padding:0 4px 6px 4px;text-align:center;font-size:10px;font-weight:700;color:#64748b;line-height:1;vertical-align:bottom;">${formatCount(point.activeUsers)}</td>`;
-    })
-    .join("");
-
-  const bars = points
+/** 7 tiny bars (HTML tables, no images); the latest day is solid. */
+function renderSparkline(series: SiteAnalytics["dailySeries"], accent: ReturnType<typeof siteAccent>) {
+  const points = series ?? [];
+  if (points.length < 2) return "";
+  const max = Math.max(...points.map((p) => p.activeUsers), 1);
+  const barMax = 24;
+  const cells = points
     .map((point, index) => {
-      const height = Math.max(
-        4,
-        Math.round((point.activeUsers / maxUsers) * (barMaxHeight - 2)),
-      );
-      const isLast = index === points.length - 1;
-      const barColor = isLast ? accent.strong : accent.soft;
-      return `<td width="${colWidthAttr}%" valign="bottom" height="${barMaxHeight}" style="width:${colPct};height:${barMaxHeight}px;vertical-align:bottom;text-align:center;padding:0 4px;font-size:1px;line-height:1px;">
-        <div style="height:${height}px;background:${barColor};border-radius:6px 6px 2px 2px;line-height:1px;font-size:1px;">&nbsp;</div>
-      </td>`;
+      const height = Math.max(2, Math.round((point.activeUsers / max) * barMax));
+      const color = index === points.length - 1 ? accent.strong : accent.soft;
+      return `<td valign="bottom" height="${barMax}" style="width:7px;height:${barMax}px;padding:0 1px;vertical-align:bottom;font-size:1px;line-height:1px;"><div style="width:7px;height:${height}px;background:${color};border-radius:2px;font-size:1px;line-height:1px;">&nbsp;</div></td>`;
     })
     .join("");
-
-  const labels = points
-    .map((point, index) => {
-      const isLast = index === points.length - 1;
-      const labelColor = isLast ? "#0f172a" : "#94a3b8";
-      const weight = isLast ? "700" : "600";
-      return `<td width="${colWidthAttr}%" style="width:${colPct};padding:6px 2px 0 2px;text-align:center;font-size:10px;font-weight:${weight};color:${labelColor};line-height:1.2;white-space:nowrap;">${escapeHtml(shortWeekday(point.date))}</td>`;
-    })
-    .join("");
-
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;width:100%;">
-    <tr>${counts}</tr>
-    <tr>${bars}</tr>
-    <tr>${labels}</tr>
-  </table>`;
+  const first = shortWeekday(points[0].date);
+  const last = shortWeekday(points[points.length - 1].date);
+  return `<table role="presentation" cellpadding="0" cellspacing="0" align="right" style="border-collapse:collapse;"><tr>${cells}</tr>
+    <tr><td colspan="${points.length}" style="padding-top:3px;font-size:9px;line-height:1;color:#94a3b8;text-align:center;white-space:nowrap;">${escapeHtml(first)}–${escapeHtml(last)} users</td></tr></table>`;
 }
 
-function renderMtdStat(label: string, value: string) {
-  return `<td class="stack-col" style="padding:0 4px;vertical-align:top;width:25%;text-align:center;">
-    <div style="font-size:10px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#94a3b8;">${escapeHtml(label)}</div>
-    <div style="margin-top:4px;font-size:14px;font-weight:700;color:#0f172a;">${escapeHtml(value)}</div>
+function renderSiteKpi(label: string, value: number, delta: number | null) {
+  return `<td width="33.33%" style="width:33.33%;padding:6px 0 0 0;vertical-align:top;">
+    <div style="font-size:10px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#94a3b8;">${escapeHtml(label)}</div>
+    <div style="margin-top:2px;white-space:nowrap;"><span style="font-size:18px;font-weight:800;color:#0f172a;">${escapeHtml(formatCount(value))}</span><span style="margin-left:5px;font-size:12px;font-weight:700;color:${deltaColor(delta)};">${escapeHtml(formatDeltaPercent(delta))}</span></div>
   </td>`;
 }
 
-function renderSiteCard(site: SiteAnalytics) {
+function renderSiteRow(site: SiteAnalytics, first: boolean) {
   const accent = siteAccent(site.label);
-
+  const border = first ? "" : "border-top:1px solid #eef2f6;";
   if (site.error) {
-    return `<tr>
-      <td style="padding:0 0 14px 0;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
-          <tr>
-            <td style="height:4px;background:${accent.strong};line-height:1px;font-size:1px;">&nbsp;</td>
-          </tr>
-          <tr>
-            <td style="padding:16px 18px;">
-              <div style="font-size:16px;font-weight:700;color:#0f172a;">${escapeHtml(site.label)}</div>
-              <div style="margin-top:8px;font-size:13px;line-height:1.45;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px 12px;">${escapeHtml(site.error)}</div>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>`;
+    return `<tr><td style="padding:14px 18px;${border}">
+      <div style="font-size:15px;font-weight:800;color:#0f172a;">${escapeHtml(site.label)}</div>
+      <div style="margin-top:6px;font-size:13px;line-height:1.45;color:#b45309;">${escapeHtml(site.error)}</div>
+    </td></tr>`;
   }
-
-  const usersDelta = percentChange(
-    site.metrics.activeUsers,
-    site.previous.activeUsers,
-  );
-  const sessionsDelta = percentChange(
-    site.metrics.sessions,
-    site.previous.sessions,
-  );
-  const viewsDelta = percentChange(
-    site.metrics.screenPageViews,
-    site.previous.screenPageViews,
-  );
   const mtd = site.monthToDate;
-  const dateLabel = formatHumanDate(site.date, { withTime: false });
-  const mtdRange = `${formatHumanDate(site.monthStart, { withTime: false })} – ${dateLabel}`;
-  const tzAbbr = formatTimeZoneAbbr(site.timeZone || "UTC", site.date);
-  const dateHeading = `Yesterday · ${dateLabel}`;
+  const dateLabel = `${formatHumanDate(site.date, { withTime: false })} ${formatTimeZoneAbbr(site.timeZone || "UTC", site.date)}`;
+  return `<tr><td style="padding:14px 18px;${border}">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+      <tr>
+        <td style="vertical-align:top;">
+          <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${accent.strong};margin-right:7px;vertical-align:middle;"></span><span style="font-size:15px;font-weight:800;color:#0f172a;vertical-align:middle;">${escapeHtml(site.label)}</span>
+          <div style="margin-top:2px;padding-left:15px;font-size:11px;color:#94a3b8;">Yesterday · ${escapeHtml(dateLabel)} · vs prior day</div>
+        </td>
+        <td style="vertical-align:top;text-align:right;">${renderSparkline(site.dailySeries ?? [], accent)}</td>
+      </tr>
+    </table>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;">
+      <tr>
+        ${renderSiteKpi("Users", site.metrics.activeUsers, percentChange(site.metrics.activeUsers, site.previous.activeUsers))}
+        ${renderSiteKpi("Sessions", site.metrics.sessions, percentChange(site.metrics.sessions, site.previous.sessions))}
+        ${renderSiteKpi("Views", site.metrics.screenPageViews, percentChange(site.metrics.screenPageViews, site.previous.screenPageViews))}
+      </tr>
+    </table>
+    <div style="margin-top:8px;font-size:12px;line-height:1.5;color:#64748b;">
+      Bounce ${escapeHtml(formatBounceRate(site.metrics.bounceRate))} · Avg ${escapeHtml(formatSessionDuration(site.metrics.averageSessionDuration))}
+      <span style="color:#cbd5e1;"> | </span>
+      Month to date: <strong style="color:#334155;">${escapeHtml(formatCount(mtd.activeUsers))}</strong> users · ${escapeHtml(formatCount(mtd.sessions))} sessions · ${escapeHtml(formatCount(mtd.screenPageViews))} views
+    </div>
+  </td></tr>`;
+}
 
-  return `<tr>
-    <td style="padding:0 0 14px 0;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
-        <tr>
-          <td style="height:4px;background:${accent.strong};line-height:1px;font-size:1px;">&nbsp;</td>
-        </tr>
-        <tr>
-          <td style="padding:16px 18px 8px 18px;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-              <tr>
-                <td style="vertical-align:middle;">
-                  <div style="font-size:17px;font-weight:700;color:#0f172a;">${escapeHtml(site.label)}</div>
-                  <div style="margin-top:3px;font-size:12px;color:#64748b;">${escapeHtml(dateHeading)}</div>
-                </td>
-                <td style="vertical-align:middle;text-align:right;">
-                  <span style="display:inline-block;font-size:10px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${accent.strong};background:${accent.chip};border-radius:999px;padding:4px 9px;">GA4</span>
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-        <tr>
-          <td style="padding:8px 18px 4px;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
-              <tr>
-                ${renderHeroKpi("Users", formatCount(site.metrics.activeUsers), usersDelta, true)}
-                ${renderHeroKpi("Sessions", formatCount(site.metrics.sessions), sessionsDelta)}
-                ${renderHeroKpi("Pageviews", formatCount(site.metrics.screenPageViews), viewsDelta)}
-              </tr>
-              <tr><td colspan="3" style="padding:0 6px 8px;text-align:center;font-size:11px;line-height:15px;color:#64748b;">Change vs prior day</td></tr>
-              <tr><td colspan="3" style="border-top:1px solid #e2e8f0;">
-                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;">
-                  <tr>
-                    ${renderSecondaryMetric("Bounce rate", formatBounceRate(site.metrics.bounceRate))}
-                    ${renderSecondaryMetric("Avg duration", formatSessionDuration(site.metrics.averageSessionDuration))}
-                  </tr>
-                </table>
-              </td></tr>
-            </table>
-          </td>
-        </tr>
-        <tr>
-          <td style="padding:14px 18px 8px 18px;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-              <tr>
-                <td style="vertical-align:middle;">
-                  <div style="font-size:12px;font-weight:700;color:#0f172a;">Users · last 7 days</div>
-                </td>
-                <td style="vertical-align:middle;text-align:right;">
-                  <div style="font-size:11px;color:#94a3b8;">${escapeHtml(tzAbbr)} days through ${escapeHtml(dateLabel)}</div>
-                </td>
-              </tr>
-            </table>
-            <div style="margin-top:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 8px 10px 8px;">
-              ${renderUsersBarChart(site.dailySeries ?? [], accent)}
-            </div>
-          </td>
-        </tr>
-        <tr>
-          <td style="padding:8px 18px 16px 18px;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
-              <tr>
-                <td style="padding:12px 12px 10px 12px;">
-                  <div style="font-size:11px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#64748b;margin:0 0 10px 0;">
-                    Month to date · ${escapeHtml(mtdRange)}
-                  </div>
-                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                    <tr>
-                      ${renderMtdStat("Users", formatCount(mtd.activeUsers))}
-                      ${renderMtdStat("Sessions", formatCount(mtd.sessions))}
-                      ${renderMtdStat("Pageviews", formatCount(mtd.screenPageViews))}
-                      ${renderMtdStat("Bounce", formatBounceRate(mtd.bounceRate))}
-                    </tr>
-                  </table>
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-      </table>
-    </td>
-  </tr>`;
+/** Combined users yesterday vs the prior day across reporting sites. */
+export function siteTotals(sites: SiteAnalytics[]) {
+  const ok = sites.filter((site) => !site.error);
+  const users = ok.reduce((sum, site) => sum + site.metrics.activeUsers, 0);
+  const previous = ok.reduce((sum, site) => sum + site.previous.activeUsers, 0);
+  return { reporting: ok.length, users, delta: ok.length ? percentChange(users, previous) : null };
 }
 
 function renderSitesSection(sites: SiteAnalytics[]) {
   if (sites.length === 0) return "";
   return `${sectionLabel("Google Analytics")}
     <tr>
-      <td style="padding:0 4px 12px 4px;">
-        <div style="font-size:13px;line-height:1.5;color:#64748b;">
-          Yesterday vs prior day, plus a 7-day users trend and month-to-date totals.
-        </div>
+      <td style="padding:0 0 12px 0;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #dbe3ec;border-radius:14px;">
+          ${sites.map((site, index) => renderSiteRow(site, index === 0)).join("")}
+        </table>
       </td>
-    </tr>
-    ${sites.map(renderSiteCard).join("")}`;
+    </tr>`;
 }
 
 function formatBillingRange(startDate: string, endDate: string) {
@@ -1119,6 +955,70 @@ function rapidApiUsageText(report?: RapidApiUsageReport): string[] {
   return lines;
 }
 
+const PERSON_QUOTE_MAX = 220;
+
+/** Shorten long quoted posts at a word boundary; the source link has the full text. */
+export function trimQuote(quote: string, max = PERSON_QUOTE_MAX) {
+  const text = quote.replace(/\s+/g, " ").trim();
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut).replace(/[\s,.;:–—-]+$/, "")}…`;
+}
+
+/** Gmail shows this next to the subject: lead with the day's first real item. */
+export function briefPreheader(brief: DailyBrief) {
+  const parts: string[] = [];
+  for (const person of PEOPLE) {
+    const item = materialPersonItems(brief.people.find((p) => p.id === person.id))[0];
+    if (item) {
+      parts.push(item.summary);
+      break;
+    }
+  }
+  const trends = (brief.trends?.regions ?? [])
+    .find((region) => region.id === "us")
+    ?.items.slice(0, 3)
+    .map((item) => item.titleEn || item.title)
+    .filter(Boolean);
+  if (trends?.length) parts.push(`Trending: ${trends.join(", ")}`);
+  const text = parts.join(" · ") || `${briefWindowLabel(brief)} of news, trends and Reddit`;
+  return text.length > 150 ? `${text.slice(0, 147).trimEnd()}…` : text;
+}
+
+function renderPeopleCard(brief: DailyBrief) {
+  const accents = ["#0d9488", "#2563eb", "#db2777", "#ca8a04", "#7c3aed", "#c2410c"];
+  const rows = PEOPLE.flatMap((person, index) => {
+    const items = materialPersonItems(brief.people.find((p) => p.id === person.id));
+    if (items.length === 0) return [];
+    const accent = accents[index % accents.length];
+    const itemHtml = items
+      .map((item, itemIndex) => {
+        const link = item.sourceUrl ? sourceLink(item.sourceUrl, postLinkLabel(item.sourceName)) : "";
+        const quote = item.quote?.trim();
+        return `<div style="margin-top:${itemIndex === 0 ? "4px" : "10px"};font-size:15px;line-height:1.55;color:#334155;">${escapeHtml(item.summary)}${link}</div>${
+          quote
+            ? `<div style="margin-top:7px;font-size:13px;line-height:1.5;color:#64748b;border-left:3px solid ${accent};padding:1px 0 1px 11px;font-style:italic;">“${escapeHtml(trimQuote(quote))}”</div>`
+            : ""
+        }`;
+      })
+      .join("");
+    return [`<tr>
+      <td style="padding:14px 18px;vertical-align:top;">
+        <div style="font-size:13px;font-weight:800;color:${accent};letter-spacing:0.01em;">${escapeHtml(person.name)}</div>
+        ${itemHtml}
+      </td>
+    </tr>`];
+  });
+  if (rows.length === 0) return "";
+  const body = rows.join(`<tr><td style="padding:0 18px;"><div style="height:1px;background:#f1f5f9;line-height:1px;font-size:1px;">&nbsp;</div></td></tr>`);
+  return `<tr>
+    <td style="padding:0 0 12px 0;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #dbe3ec;border-radius:14px;">${body}</table>
+    </td>
+  </tr>`;
+}
+
 export function renderBriefHtml(brief: DailyBrief) {
   const date = formatHumanDate(brief.generatedAt);
   const dateShort = formatHumanDate(brief.generatedAt, { withTime: false });
@@ -1129,70 +1029,34 @@ export function renderBriefHtml(brief: DailyBrief) {
     );
   }
 
-  const peopleSections = PEOPLE.flatMap((person, index) => {
-    const section = brief.people.find((p) => p.id === person.id);
-    const items = materialPersonItems(section);
-    if (items.length === 0) return [];
-
-    const accents = ["#0d9488", "#2563eb", "#db2777", "#ca8a04"];
-    const accent = accents[index % accents.length];
-    const itemHtml = items
-      .map((item, itemIndex) => {
-        const link = item.sourceUrl
-          ? sourceLink(item.sourceUrl, postLinkLabel(item.sourceName))
-          : "";
-        const quote = item.quote?.trim();
-        const top = itemIndex === 0 ? "0" : "10px";
-        return `
-                <div style="margin-top:${top};font-size:15px;line-height:1.6;color:#334155;">${escapeHtml(item.summary)}${link}</div>
-                ${
-                  quote
-                    ? `<div style="margin-top:9px;font-size:14px;line-height:1.55;color:#475569;border-left:3px solid ${accent};padding:2px 0 2px 12px;font-style:italic;">“${escapeHtml(quote)}”</div>`
-                    : ""
-                }`;
-      })
-      .join("");
-
-    return [
-      `
-      <tr>
-        <td style="padding:0 0 12px 0;">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #dbe3ec;border-radius:16px;">
-            <tr>
-              <td style="width:5px;background:${accent};border-radius:16px 0 0 16px;"></td>
-              <td style="padding:17px 18px;">
-                <div style="font-size:16px;font-weight:750;color:#0f172a;margin:0 0 7px 0;">${escapeHtml(person.name)}</div>
-                ${itemHtml}
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>`,
-    ];
-  }).join("");
-
+  const peopleCard = renderPeopleCard(brief);
   const regions = brief.trends?.regions ?? [];
-  const usRegion = regions.find((r) => r.id === "us");
-  const thailandRegion = regions.find((r) => r.id === "thailand");
-
-  const trendSections = [
-    usRegion ? renderFullTrendSection(usRegion) : "",
-    thailandRegion ? renderFullTrendSection(thailandRegion) : "",
-  ].join("");
+  const trendSections = ["us", "thailand"]
+    .map((id) => regions.find((r) => r.id === id))
+    .map((region) => (region ? renderFullTrendSection(region) : ""))
+    .join("");
 
   const crossRegion =
     brief.trends?.crossRegion?.length > 0
       ? `<tr>
-        <td style="padding:0 0 16px 0;">
-          <div style="font-size:13px;line-height:1.5;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;">
-            <span style="font-weight:700;color:#0f172a;">Also rising in 2+ regions:</span>
+        <td style="padding:0 0 12px 0;">
+          <div style="font-size:13px;line-height:1.5;color:#475569;background:#ffffff;border:1px solid #dbe3ec;border-radius:12px;padding:11px 16px;">
+            <span style="font-weight:800;color:#0f172a;">Rising in 2+ regions:</span>
             ${escapeHtml(brief.trends.crossRegion.join(" · "))}
           </div>
         </td>
       </tr>`
       : "";
+  const hasTrends =
+    regions.some((region) => region.items.length > 0) || (brief.trends?.crossRegion?.length ?? 0) > 0;
+  const redditHtml = renderRedditSection(brief.reddit ?? []);
 
-  const preheader = `${briefWindowLabel(brief)} · ${dateShort}`;
+  const marketsButton = marketsUrl
+    ? `<tr><td style="padding:16px 0 0 0;">
+        <a href="${escapeHtml(marketsUrl)}" style="display:inline-block;background:#ffffff;color:#0f172a;font-size:14px;font-weight:800;text-decoration:none;border-radius:10px;padding:11px 18px;">Open markets brief →</a>
+        <div style="margin-top:9px;font-size:12px;line-height:1.5;color:#bfdbfe;">Watchlist, earnings, sentiment, insider buying and charts</div>
+      </td></tr>`
+    : "";
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1201,74 +1065,52 @@ export function renderBriefHtml(brief: DailyBrief) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light" />
     <meta name="supported-color-schemes" content="light" />
-    <title>Daily Brief ${escapeHtml(dateShort)}</title>
+    <title>Markets, News &amp; Trends · ${escapeHtml(dateShort)}</title>
     <style type="text/css">
       :root { color-scheme: light; supported-color-schemes: light; }
       @media only screen and (max-width: 620px) {
-        .stack-col {
-          display: block !important;
-          width: 100% !important;
-          max-width: 100% !important;
-          box-sizing: border-box !important;
-          padding-left: 0 !important;
-          padding-right: 0 !important;
-        }
-        .stack-col + .stack-col {
-          padding-top: 10px !important;
-        }
+        .brief-hero { padding:22px 20px !important; }
+        .brief-shell { padding:16px 8px !important; }
+        .reddit-tile { height:100px !important; }
       }
     </style>
   </head>
   <body style="margin:0;padding:0;background:#f1f5f9;font-family:${FONT};">
     <div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">
-      ${escapeHtml(preheader)}
+      ${escapeHtml(briefPreheader(brief))}
     </div>
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:linear-gradient(180deg,#dbeafe 0%,#eff6ff 190px,#f1f5f9 190px);padding:32px 12px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;">
       <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:820px;margin:0 auto;">
+        <td class="brief-shell" align="center" style="padding:24px 12px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;margin:0 auto;">
             <tr>
-              <td style="padding:0 0 22px 0;">
-                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:linear-gradient(135deg,#0f172a 0%,#164e63 52%,#1d4ed8 100%);border-radius:20px;overflow:hidden;">
+              <td style="padding:0 0 16px 0;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0f172a;background-image:linear-gradient(135deg,#0f172a 0%,#1e3a8a 100%);border-radius:18px;">
                   <tr>
-                    <td style="padding:30px 30px 27px 30px;">
-                      <div style="font-size:11px;font-weight:800;letter-spacing:0.14em;text-transform:uppercase;color:#99f6e4;margin:0 0 9px 0;">Daily Emails</div>
-                      <div style="font-size:30px;line-height:1.18;font-weight:750;letter-spacing:-0.02em;color:#ffffff;margin:0 0 12px 0;">Daily Market &amp; Tech Brief</div>
-                      <div style="font-size:14px;line-height:1.5;color:#dbeafe;">
-                        ${briefWindowLabel(brief)} · ${escapeHtml(date)}
-                      </div>
+                    <td class="brief-hero" style="padding:24px 26px;">
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                        <tr><td>
+                          <div style="font-size:11px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#93c5fd;">${escapeHtml(date)} · ${briefWindowLabel(brief)}</div>
+                          <div style="margin-top:6px;font-size:24px;line-height:1.2;font-weight:800;letter-spacing:-0.02em;color:#ffffff;">Markets, News &amp; Trends</div>
+                        </td></tr>
+                        ${marketsButton}
+                      </table>
                     </td>
                   </tr>
                 </table>
               </td>
             </tr>
 
-            ${renderMarketsCta(marketsUrl)}
+            ${peopleCard ? `${sectionLabel("Speeches &amp; announcements", { first: true })}${peopleCard}` : ""}
 
-            ${
-              peopleSections
-                ? `${sectionLabel("Speeches &amp; announcements")}${peopleSections}`
-                : ""
-            }
+            ${hasTrends ? `${sectionLabel("Web trends", { first: !peopleCard })}${trendSections}${crossRegion}` : ""}
 
-            ${
-              (brief.trends?.regions ?? []).some(
-                (region) => region.items.length > 0,
-              ) || (brief.trends?.crossRegion?.length ?? 0) > 0
-                ? `${sectionLabel("Web trends")}${trendSections}${crossRegion}`
-                : ""
-            }
-
-            ${
-              (brief.reddit ?? []).some((feed) => feed.posts.length > 0)
-                ? `${sectionLabel("Reddit")}${renderRedditSection(brief.reddit ?? [])}`
-                : ""
-            }
+            ${redditHtml ? `${sectionLabel("Reddit", { first: !peopleCard && !hasTrends })}${redditHtml}` : ""}
 
             <tr>
-              <td style="padding:22px 8px 10px 8px;text-align:center;">
+              <td style="padding:18px 8px 8px 8px;text-align:center;">
                 <div style="font-size:12px;line-height:1.6;color:#94a3b8;">
-                  Generated by Daily Emails · ${escapeHtml(brief.model)}
+                  Daily Emails · ${escapeHtml(brief.model)}
                 </div>
               </td>
             </tr>
@@ -1282,7 +1124,7 @@ export function renderBriefHtml(brief: DailyBrief) {
 
 export function renderBriefText(brief: DailyBrief) {
   const lines = [
-    "Daily Market & Tech Brief",
+    "Markets, News & Trends",
     `${briefWindowLabel(brief)} · ${formatHumanDate(brief.generatedAt)} · ${brief.model}`,
   ];
 
@@ -1290,8 +1132,8 @@ export function renderBriefText(brief: DailyBrief) {
   if (marketsUrl) {
     lines.push(
       "",
-      "FULL MARKETS BRIEF",
-      "Fear & greed, insider trades, whale watch, TradingView charts, ticker notes, and earnings:",
+      "MARKETS BRIEF",
+      "Watchlist, earnings, sentiment, insider buying and charts:",
       marketsUrl,
     );
   }
@@ -1308,7 +1150,7 @@ export function renderBriefText(brief: DailyBrief) {
       lines.push("", person.name);
       for (const item of materialPersonItems(section)) {
         lines.push(item.summary);
-        if (item.quote) lines.push(`  “${item.quote}”`);
+        if (item.quote) lines.push(`  “${trimQuote(item.quote)}”`);
         if (item.sourceUrl) lines.push(`  ${item.sourceUrl}`);
       }
     }
@@ -1387,7 +1229,7 @@ export function renderOperationsHtml(report: OperationsReport, chartSources?: Re
   const { usage, gcpBilling: billing } = report;
   const date = formatHumanDate(report.generatedAt);
   const dateShort = formatHumanDate(report.generatedAt, { withTime: false });
-  const siteCount = report.sites.filter((site) => !site.error).length;
+  const totals = siteTotals(report.sites);
   const unavailable = usage.metrics.filter((metric) => !metric.available).length;
   const billingRange = billing && !billing.error
     ? formatBillingRange(billing.startDate, billing.endDate)
@@ -1417,19 +1259,17 @@ export function renderOperationsHtml(report: OperationsReport, chartSources?: Re
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:28px 12px;">
       <tr><td align="center">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:760px;margin:0 auto;">
-          <tr><td style="padding:0 0 18px;">
+          <tr><td style="padding:0 0 14px;">
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#134e4a;background-image:linear-gradient(135deg,#0f172a,#134e4a);border-radius:18px;">
-              <tr><td class="operations-hero" style="padding:28px 28px 26px;">
-                <div style="font-size:11px;font-weight:800;letter-spacing:0.14em;text-transform:uppercase;color:#99f6e4;">Daily Emails · Operations</div>
-                <div style="margin-top:10px;font-size:28px;line-height:1.2;font-weight:750;color:#ffffff;">Analytics, Billing &amp; Usage</div>
-                <div style="margin-top:10px;font-size:14px;line-height:1.5;color:#ccfbf1;">Site performance, cloud costs and provider quotas.</div>
-                <div style="margin-top:14px;font-size:12px;line-height:1.5;color:#cbd5e1;">${escapeHtml(date)}</div>
+              <tr><td class="operations-hero" style="padding:22px 26px;">
+                <div style="font-size:11px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#99f6e4;">${escapeHtml(date)} · Operations</div>
+                <div style="margin-top:6px;font-size:24px;line-height:1.2;font-weight:800;letter-spacing:-0.02em;color:#ffffff;">Analytics, Billing &amp; Usage</div>
               </td></tr>
             </table>
           </td></tr>
           <tr><td style="padding:0 0 16px;">
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-              ${renderOverviewStat("Sites reporting", report.sites.length ? `${siteCount} / ${report.sites.length}` : "Unavailable", "Yesterday in each timezone")}
+              ${renderOverviewStat("Users yesterday", totals.reporting ? formatCount(totals.users) : "Unavailable", totals.reporting ? `${formatDeltaPercent(totals.delta)} vs prior day · ${totals.reporting} of ${report.sites.length} sites` : "No sites reporting")}
               ${renderOverviewStat("Cloud spend", billing && !billing.error ? formatUsd(billing.total) : "Unavailable", billingRange)}
               ${renderOverviewStat("Quota watch", String(usage.watch.length), usage.metrics.length ? `${unavailable} unavailable · alert at ${usage.thresholdPercent}%` : "Readings unavailable")}
             </tr></table>

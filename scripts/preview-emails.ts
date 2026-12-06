@@ -49,6 +49,50 @@ const brief = {
   gcpBilling: operations.gcpBilling,
 };
 
+/** Illustrative full brief for layout review: example content, offline placeholder images. */
+const swatch = (hue: number, h = 240) =>
+  `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="${h}"><rect width="100%" height="100%" fill="hsl(${hue},45%,72%)"/></svg>`)}`;
+const fullBrief = {
+  ...brief,
+  people: [
+    { id: "huang", name: "Jensen Huang", summary: "", items: [{ summary: "Huang said data-center demand for the next chip generation is still ahead of supply into 2027.", sourceUrl: "https://example.com/huang", sourceName: "Example News" }] },
+    { id: "altman", name: "Sam Altman", summary: "", items: [{ summary: "Altman said OpenAI will prioritize revenue growth over user count ahead of a possible listing.", sourceUrl: "https://example.com/altman", sourceName: "Example Wire" }] },
+    { id: "trump", name: "Donald Trump", summary: "", items: [{ summary: "Trump said new tariffs on imported semiconductors will take effect next month.", quote: "Starting next month, every chip that comes into our Country without being made here will pay a very big tariff. We will bring the jobs back, and we will do it fast, faster than anyone thought possible, because that is what we do, and the companies know it, and they are already calling.", sourceUrl: "https://example.com/post", sourceName: "Truth Social" }] },
+  ],
+  trends: {
+    regions: [
+      { id: "us" as const, label: "United States", items: [
+        { rank: 1, title: "tornado watch", titleEn: "tornado watch", approxTraffic: "200K+", newsTitle: "Multiple tornadoes reported as storm sweeps east", newsSource: "Example News", newsUrl: "https://example.com/storm" },
+        { rank: 2, title: "fortnite player count", titleEn: "fortnite player count", approxTraffic: "200K+" },
+        { rank: 3, title: "weather forecast", titleEn: "weather forecast", approxTraffic: "100K+" },
+        { rank: 4, title: "holiday gift ideas", titleEn: "holiday gift ideas", approxTraffic: "50K+", newsTitle: "The most-searched gifts of the season", newsSource: "Example Shop", newsUrl: "https://example.com/gifts" },
+        { rank: 5, title: "chernobyl fungus", titleEn: "chernobyl fungus", approxTraffic: "20K+" },
+        { rank: 6, title: "snl host", titleEn: "snl host", approxTraffic: "20K+" },
+        { rank: 7, title: "nba scores", titleEn: "nba scores", approxTraffic: "20K+" },
+      ] },
+      { id: "thailand" as const, label: "Thailand", items: [
+        { rank: 1, title: "Royal decorations 2569", titleEn: "Royal decorations 2569", approxTraffic: "10K+" },
+        { rank: 2, title: "Old car for EV", titleEn: "Old car for EV", approxTraffic: "2K+", descriptionEn: "Interest is rising in a proposed program to trade older cars for electric vehicles." },
+        { rank: 3, title: "Japan", titleEn: "Japan", approxTraffic: "500+", descriptionEn: "Searches are up after news about the Christmas KFC tradition in Japan.", newsTitleEn: "Why Japan eats KFC on Christmas", newsSource: "Example Thai News", newsUrl: "https://example.com/kfc" },
+      ] },
+    ],
+    crossRegion: ["Gold"],
+  },
+  reddit: [
+    { id: "pics", label: "r/pics", window: "day" as const, posts: [
+      { title: "A planter on Larkin Street in San Francisco", permalink: "https://www.reddit.com/r/pics/comments/a/", thumbnail: swatch(20, 300) },
+      { title: "This perfect photo of my pup", permalink: "https://www.reddit.com/r/pics/comments/b/", thumbnail: swatch(140) },
+      { title: "Sunrise over the bay this morning", permalink: "https://www.reddit.com/r/pics/comments/c/", thumbnail: swatch(210, 180) },
+      { title: "My dog on a walk yesterday", permalink: "https://www.reddit.com/r/pics/comments/d/", thumbnail: swatch(300) },
+    ] },
+    { id: "generativeAI", label: "r/generativeAI", window: "day" as const, posts: [
+      { title: "Every image in this card game is generated. What we banned so it would stop looking generated", permalink: "https://www.reddit.com/r/generativeAI/comments/e/", thumbnail: swatch(260) },
+      { title: "Open source AI is heading next level", permalink: "https://www.reddit.com/r/generativeAI/comments/f/" },
+      { title: "Video model alternatives?", permalink: "https://www.reddit.com/r/generativeAI/comments/g/" },
+    ] },
+  ],
+};
+
 await mkdir(output, { recursive: true });
 async function operationsPreview(report: OperationsReport, name: string) {
   const [rapidApiCharts, billingCharts] = await Promise.all([rapidApiChartAttachments(report.usage.rapidApi), gcpBillingChartAttachments(report.gcpBilling)]);
@@ -69,6 +113,9 @@ async function operationsPreview(report: OperationsReport, name: string) {
 for (const [filename, content] of [
   ["brief.html", renderBriefHtml(brief)],
   ["brief.txt", renderBriefText(brief)],
+  ["brief-full.html", renderBriefHtml(fullBrief)],
+  ["brief-full.txt", renderBriefText(fullBrief)],
+  ["brief-mobile.html", '<!doctype html><html><head><title>Mobile brief preview</title></head><body style="margin:0;background:#e2e8f0"><iframe title="390px mobile preview" src="brief-full.html" style="width:390px;height:3000px;border:0;display:block;margin:auto;"></iframe></body></html>'],
   ["operations.html", await operationsPreview(operations, "operations")],
   ["operations.txt", renderOperationsText(operations)],
   ["operations-gateway-free.html", await operationsPreview(gatewayFree, "operations-gateway-free")],

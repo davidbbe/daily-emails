@@ -115,18 +115,22 @@ function galleryImage(post: ArchivePost) {
   return undefined;
 }
 
+/**
+ * A sized preview (~320px+) comes first: direct i.redd.it links are full-resolution
+ * originals, often several MB, and Gmail's image proxy does not resize them.
+ */
 function imageFromPost(post: ArchivePost) {
-  const direct = imageUrl(post.url);
-  if (direct) return direct;
-
-  const gallery = galleryImage(post);
-  if (gallery) return gallery;
-
   const preview = post.preview?.images?.[0];
   const framed = preview
     ? bestSizedImage([...(preview.resolutions ?? []), ...(preview.source ? [preview.source] : [])])
     : undefined;
   if (framed) return framed;
+
+  const gallery = galleryImage(post);
+  if (gallery) return gallery;
+
+  const direct = imageUrl(post.url);
+  if (direct) return direct;
 
   return imageUrl(post.thumbnail) ?? imageUrl(post.media?.oembed?.thumbnail_url);
 }
