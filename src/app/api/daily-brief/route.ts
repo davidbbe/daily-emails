@@ -70,7 +70,9 @@ export async function GET(request: Request) {
         previousDate: event.previousDate ?? null,
         nextDate: event.nextDate ?? null,
         nextConfirmed: event.nextConfirmed ?? null,
+        nextTiming: event.nextTiming ?? null,
       })),
+      earningsUnavailable: brief.earningsUnavailable ?? [],
       trendCounts: Object.fromEntries(
         Object.entries(research.trends).map(([id, items]) => [id, items.length]),
       ),

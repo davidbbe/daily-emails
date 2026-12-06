@@ -46,8 +46,30 @@ test("person remarks require a valid source index", () => {
   const research = researchFixture();
   research.people.musk = [{ title: "Sourced post", link: "https://example.com/post", publishedAt: research.collectedAt }];
   const object = fallbackCoreBrief(research);
-  object.people = [{ id: "musk", name: "Elon Musk", summary: undefined, quote: undefined, sourceIndex: undefined, items: [{ summary: "Unsupported", quote: undefined, sourceIndex: 50 }, { summary: "Supported", quote: undefined, sourceIndex: 0 }] }];
+  object.people = [{ id: "musk", name: "Elon Musk", summary: undefined, quote: undefined, sourceIndex: undefined, items: [{ summary: "Unsupported", quote: undefined, sourceIndex: 50, marketImpact: "high" }, { summary: "Supported", quote: undefined, sourceIndex: 0, marketImpact: "high" }] }];
   assert.deepEqual(normalizeCore(object, research).people[0].items, [{ summary: "Supported", sourceUrl: "https://example.com/post" }]);
+});
+
+test("person remarks rated low or no market impact are dropped", () => {
+  const research = researchFixture();
+  research.people.musk = [
+    { title: "Feud post", link: "https://example.com/feud", publishedAt: research.collectedAt },
+    { title: "Tariff post", link: "https://example.com/tariff", publishedAt: research.collectedAt },
+  ];
+  research.people.trump = [{ title: "Crime post", link: "https://example.com/crime", publishedAt: research.collectedAt }];
+  const object = fallbackCoreBrief(research);
+  object.people = [
+    { id: "musk", name: "Elon Musk", summary: undefined, quote: undefined, sourceIndex: undefined, items: [
+      { summary: "Called an athlete a hypocrite.", quote: undefined, sourceIndex: 0, marketImpact: "none" },
+      { summary: "Backed new auto tariffs.", quote: undefined, sourceIndex: 1, marketImpact: "medium" },
+    ] },
+    { id: "trump", name: "Donald Trump", summary: undefined, quote: undefined, sourceIndex: undefined, items: [
+      { summary: "Announced an execution.", quote: undefined, sourceIndex: 0, marketImpact: "low" },
+    ] },
+  ];
+  const people = normalizeCore(object, research).people;
+  assert.deepEqual(people.map((person) => person.id), ["musk"]);
+  assert.deepEqual(people[0].items.map((item) => item.summary), ["Backed new auto tariffs."]);
 });
 
 test("one failed RSS feed does not abort collection of other headlines", async (t) => {
@@ -179,7 +201,7 @@ test("all five structured AI calls validate and enrich the daily brief", async (
     let object: unknown;
     if (properties.tickers) {
       kinds.add("core");
-      object = { tickers: [{ id: "TSLA", label: "Tesla", bullets: [{ text: "Sourced catalyst", flag: "Watch", sourceIndex: 0 }], whyItMatters: "A catalyst.", overnightOpener: "Session context." }], people: [{ id: "musk", name: "Elon Musk", summary: null, quote: null, sourceIndex: null, items: [{ summary: "A sourced remark.", quote: null, sourceIndex: 0 }, { summary: "An unsupported remark.", quote: null, sourceIndex: null }] }] };
+      object = { tickers: [{ id: "TSLA", label: "Tesla", bullets: [{ text: "Sourced catalyst", flag: "Watch", sourceIndex: 0 }], whyItMatters: "A catalyst.", overnightOpener: "Session context." }], people: [{ id: "musk", name: "Elon Musk", summary: null, quote: null, sourceIndex: null, items: [{ summary: "A sourced remark.", quote: null, sourceIndex: 0, marketImpact: "high" }, { summary: "An unsupported remark.", quote: null, sourceIndex: null, marketImpact: "medium" }] }] };
     } else if (properties.items) {
       kinds.add("us"); object = { items: [{ id: "us:0", titleEn: "Gold", newsTitleEn: null }] };
     } else if (properties.regions) {

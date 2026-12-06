@@ -127,7 +127,8 @@ async function collectResearchWithoutTrendsOrReddit(
     windowHours: hours,
     tickers,
     people,
-    earnings,
+    earnings: earnings.events,
+    earningsFailed: earnings.failed,
     trends,
     reddit: [],
     sites,
@@ -160,6 +161,7 @@ async function main() {
           ]),
         ),
         earnings: research.earnings.length,
+        earningsFailed: research.earningsFailed?.length ?? 0,
         sites: research.sites.map((s) => s.label),
         sentimentMeters: research.sentiment.meters.map((m) => ({
           id: m.id,

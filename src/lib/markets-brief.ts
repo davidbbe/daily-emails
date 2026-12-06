@@ -15,6 +15,7 @@ export type MarketsBrief = {
   sentiment: SentimentReport;
   tickers: TickerBrief[];
   earningsCalendar: EarningsEvent[];
+  earningsUnavailable?: string[];
   insiders?: InsiderBrief;
   whales?: WhaleBrief;
   valuation?: TickerValuation[];
@@ -26,6 +27,7 @@ export function toMarketsBrief(brief: DailyBrief): MarketsBrief {
     sentiment: brief.sentiment,
     tickers: brief.tickers,
     earningsCalendar: brief.earningsCalendar,
+    earningsUnavailable: brief.earningsUnavailable ?? [],
     insiders: brief.insiders,
     whales: brief.whales,
     valuation: brief.valuation,

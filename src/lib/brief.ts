@@ -20,6 +20,7 @@ import { emptyInsiderBrief, type InsiderBrief } from "@/lib/openinsider";
 import { annotateValuation, type TickerValuation } from "@/lib/valuation";
 import { buildWhaleBrief, type WhaleBrief } from "@/lib/whale-brief";
 import type { GcpBillingReport } from "@/lib/gcp-billing";
+import type { EarningsTiming } from "@/lib/earnings";
 
 export const BULLET_FLAGS = ["Watch", "Noise", "Actionable"] as const;
 export type BulletFlag = (typeof BULLET_FLAGS)[number];
@@ -62,6 +63,15 @@ export function isMaterialPersonSummary(summary: string | undefined): boolean {
   return text.length > 0 && text.toLowerCase() !== "none found";
 }
 
+/** Filler the model (or older saved briefs) used when there was no real session headline. */
+const SESSION_FILLER = /^(session context (is )?unavailable|no (notable )?session|quiet overnight|no overnight|none found|n\/a)\b/i;
+
+/** Session context worth showing, or "" for filler. Also used to clean older saved briefs. */
+export function meaningfulSessionContext(value: string | null | undefined): string {
+  const text = value?.trim() ?? "";
+  return text && !SESSION_FILLER.test(text) ? text : "";
+}
+
 export function materialPersonItems(
   person: PersonBrief | undefined,
 ): PersonItem[] {
@@ -86,12 +96,15 @@ export type EarningsEvent = {
   previousDate?: string;
   nextDate?: string;
   nextConfirmed?: boolean;
+  nextTiming?: EarningsTiming;
 };
 
 export type DailyBrief = {
   tickers: TickerBrief[];
   people: PersonBrief[];
   earningsCalendar: EarningsEvent[];
+  /** Tickers whose earnings dates could not be checked today. */
+  earningsUnavailable?: string[];
   trends: BriefTrends;
   /** Top Reddit posts — pass-through, no LLM */
   reddit: RedditSubFeed[];
@@ -118,6 +131,11 @@ const flagSchema = z.enum(BULLET_FLAGS);
 // undefined representation after validation; the SDK sends the input schema.
 const nullableString = z.string().nullable().transform((value) => value ?? undefined);
 const nullableSourceIndex = z.number().int().nullable().transform((value) => value ?? undefined);
+
+/** How likely a person's remark is to move stock or crypto prices. Only high/medium reach the email. */
+export const MARKET_IMPACT = ["high", "medium", "low", "none"] as const;
+const marketImpactSchema = z.enum(MARKET_IMPACT);
+const SHOWN_IMPACT = new Set<string>(["high", "medium"]);
 
 const coreBriefSchema = z.object({
   tickers: z.array(
@@ -148,6 +166,7 @@ const coreBriefSchema = z.object({
             summary: z.string(),
             quote: nullableString,
             sourceIndex: nullableSourceIndex,
+            marketImpact: marketImpactSchema,
           }),
         )
         .nullable()
@@ -226,7 +245,7 @@ For each ticker:
   - Noise: soft coverage, rumor, or low-signal chatter
 - Set sourceIndex to the [n] index of the best supporting headline for that ticker when possible.
 - whyItMatters: one sentence (≤28 words) synthesizing why today's coverage matters for that name.
-- overnightOpener: one sentence (≤28 words) on overnight / pre-market / after-hours / crypto-session context from the headlines. If quiet, say so plainly. For BTC, treat it as a 24/7 session. Set overnightOpener to null for other tickers.
+- overnightOpener: one sentence (≤28 words) ONLY when a headline describes overnight, pre-market, after-hours, or (for BTC) the last 24 hours of crypto trading. Otherwise null. Never write that context is missing or unavailable.
 
 For each person:
 - Read every item in that person's list before choosing. High-volume speakers often have many items — do not stop at the first one.
@@ -236,6 +255,12 @@ For each person:
 - If nothing they said is market-significant, return items: [] and summary exactly "None found". Do not stretch gossip, campaign color, or coverage that is merely about them.
 - quote: a short attributed quote of that chosen post/statement when the text is available; otherwise return null.
 - sourceIndex: the [n] index of the chosen post/headline.
+- marketImpact: rate how likely the remark is to move a specific stock, sector, crypto, rates, or the broad market:
+  - high: direct policy, tariff, rate, regulation, earnings, guidance, deal, product, or capital-spending news
+  - medium: credible signal about an industry, company strategy, AI/chip demand, or crypto adoption
+  - low: opinion or commentary with no clear market consequence
+  - none: personal feuds, celebrities, sports, crime, justice, culture-war, or general politics without an economic angle
+  Only high and medium items are shown, so do not inflate the rating to fill a slot.
 
 Always include every requested ticker and person id.
 Use null for optional fields when unavailable; never invent a quote or source index.
@@ -244,8 +269,8 @@ Return each person as { id, name, summary: null, quote: null, sourceIndex: null,
 ${formatSources(bundle)}
 
 Return ticker ids exactly: ${TICKERS.map((t) => t.id).join(", ")}.
-Overnight tickers (overnightOpener required): ${TICKERS.filter(isOvernightTicker).map((t) => t.id).join(", ")}.
-Use null for overnightOpener for: ${TICKERS.filter((t) => !isOvernightTicker(t)).map((t) => t.id).join(", ") || "(none)"}.
+Tickers that may have overnightOpener: ${TICKERS.filter(isOvernightTicker).map((t) => t.id).join(", ")}.
+Always use null for overnightOpener for: ${TICKERS.filter((t) => !isOvernightTicker(t)).map((t) => t.id).join(", ") || "(none)"}.
 Return people ids exactly: ${PEOPLE.map((p) => p.id).join(", ")}.
 Labels: ${TICKERS.map((t) => `${t.id}=${t.label}`).join("; ")}.
 Names: ${PEOPLE.map((p) => `${p.id}=${p.name}`).join("; ")}.
@@ -280,13 +305,14 @@ export function normalizeCore(
       .slice(0, 5);
 
     let whyItMatters = "No recent coverage available.";
-    let overnightOpener = "Quiet overnight — no notable session headlines.";
+    // Empty when there is no real session headline; the page hides empty lines.
+    let overnightOpener = "";
     if (unavailable) {
       whyItMatters = "Coverage could not be checked today.";
       overnightOpener = "Session headlines could not be checked today.";
     } else if (sourceItems.length > 0) {
       whyItMatters = found?.whyItMatters?.trim() || "Limited coverage in this window.";
-      overnightOpener = found?.overnightOpener?.trim() || "Session context unavailable today.";
+      overnightOpener = meaningfulSessionContext(found?.overnightOpener);
     }
 
     return {
@@ -317,6 +343,7 @@ export function normalizeCore(
                 summary: found.summary,
                 quote: found.quote,
                 sourceIndex: found.sourceIndex,
+                marketImpact: undefined,
               },
             ]
           : [];
@@ -325,6 +352,8 @@ export function normalizeCore(
       .flatMap((item) => {
         const summary = item.summary?.trim() || "";
         if (!isMaterialPersonSummary(summary)) return [];
+        // Gossip, crime, sports and culture-war remarks are scored low/none and dropped.
+        if (item.marketImpact && !SHOWN_IMPACT.has(item.marketImpact)) return [];
         const source = resolveSource(
           bundle.people[person.id],
           item.sourceIndex,
@@ -386,6 +415,7 @@ function mapEarningsCalendar(bundle: ResearchBundle): EarningsEvent[] {
       previousDate: entry.previousDate,
       nextDate: entry.nextDate,
       nextConfirmed: entry.nextConfirmed,
+      ...(entry.nextTiming ? { nextTiming: entry.nextTiming } : {}),
     });
   }
   return events;
@@ -433,5 +463,6 @@ export async function generateDailyBrief(
     tickers: core.tickers,
     people: core.people,
     earningsCalendar: mapEarningsCalendar(bundle),
+    earningsUnavailable: bundle.earningsFailed ?? [],
   };
 }

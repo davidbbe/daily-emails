@@ -18,6 +18,7 @@ AI Gateway, and Resend. See `README.md` for setup and `.env.example` for variabl
 - `src/lib/delivery.ts`: independent main-digest and operations delivery; history after main-digest acceptance.
 - `src/lib/history.ts`, `markets-brief.ts`, `usage.ts`: Blob first, Neon fallback, local `.data/` off Vercel.
 - `src/app/markets/[token]/page.tsx`: token-protected saved daily brief.
+- `src/lib/markets-view.ts`: watchlist summary rows for the page, built from the saved brief only.
 - `src/lib/config.ts`: watchlists, regions, sites, quotas, and model defaults.
 - `vercel.json`: schedule source of truth (`0 9 * * *`, UTC).
 

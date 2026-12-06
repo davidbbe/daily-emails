@@ -23,7 +23,7 @@ test("markets page renders a saved brief without provider requests or storage wr
   t.mock.method(globalThis, "fetch", async () => { calls++; throw new Error("Unexpected provider call"); });
   const { default: MarketsPage, metadata } = await import("../src/app/markets/[token]/page");
   const html = renderToStaticMarkup(await MarketsPage({ params: Promise.resolve({ token: "dev-markets-secret" }) }));
-  assert.ok(html.includes("Markets brief"));
+  assert.ok(html.includes("Watchlist at a glance"));
   assert.equal(calls, 0);
   assert.equal(metadata.referrer, "no-referrer");
   const { readFile } = await import("node:fs/promises");

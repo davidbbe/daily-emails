@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
 import { notFound } from "next/navigation";
-import { FearGreedDial } from "@/components/FearGreedDial";
 import { SvgMarkup } from "@/components/SvgMarkup";
 import { TradingViewChart } from "@/components/TradingViewChart";
 import type { BriefBullet, EarningsEvent } from "@/lib/brief";
@@ -14,10 +14,15 @@ import {
 import { isValidMarketsToken } from "@/lib/markets-auth";
 import { loadMarketsBrief } from "@/lib/markets-brief";
 import {
-  type FearGreedMeter,
-  type SentimentBand,
-  type TickerGreedProxy,
-} from "@/lib/sentiment";
+  buildWatchlistRows,
+  earningsUnavailable,
+  EARNINGS_SOON_DAYS,
+  formatEarningsWhen,
+  formatPrice,
+  upcomingEarnings,
+  type WatchlistRow,
+} from "@/lib/markets-view";
+import { type FearGreedMeter, type SentimentBand } from "@/lib/sentiment";
 import { buildVixLineChartSvg } from "@/lib/vix-line-chart";
 import {
   formatInsiderUsd,
@@ -122,6 +127,253 @@ function BandBadge({ band }: { band?: SentimentBand | null }) {
   );
 }
 
+function SectionHeading({
+  index,
+  title,
+  aside,
+}: {
+  index: number;
+  title: string;
+  aside?: ReactNode;
+}) {
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-3">
+      <span className="font-mono text-[10px] text-lime-300">
+        {String(index).padStart(2, "0")}
+      </span>
+      <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9aa9a1]">
+        {title}
+      </h2>
+      <span className="h-px flex-1 bg-white/8" />
+      {aside}
+    </div>
+  );
+}
+
+/** Collapsible block; TradingView charts inside only load once it is opened. */
+function Disclosure({
+  label,
+  children,
+  className = "",
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <details className={`group/disclosure ${className}`}>
+      <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-medium text-[#9aa9a1] transition-colors hover:text-lime-300 [&::-webkit-details-marker]:hidden">
+        <span className="inline-block w-3 text-lime-300 transition-transform group-open/disclosure:rotate-90">
+          ›
+        </span>
+        {label}
+      </summary>
+      <div className="mt-3">{children}</div>
+    </details>
+  );
+}
+
+const STANCE_TEXT: Record<ValueStance, string> = {
+  Cheap: "text-emerald-300",
+  Fair: "text-[#a5b2ac]",
+  Rich: "text-amber-300",
+  Trap: "text-rose-300",
+};
+
+function rsiClass(rsi: number) {
+  if (rsi >= 70) return "text-amber-300";
+  if (rsi <= 30) return "text-emerald-300";
+  return "text-[#dce4df]";
+}
+
+function WatchlistSummary({
+  rows,
+  generatedAt,
+  missingEarnings,
+}: {
+  rows: WatchlistRow[];
+  generatedAt: string;
+  missingEarnings: string[];
+}) {
+  const soon = upcomingEarnings(rows);
+  return (
+    <div className="overflow-hidden rounded-3xl border border-white/8 bg-[#0d1311]">
+      {soon.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-white/8 bg-amber-400/5 px-5 py-3 text-sm">
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-amber-300">
+            Earnings next {EARNINGS_SOON_DAYS} days
+          </span>
+          {soon.map((row) => (
+            <span key={row.tickerId} className="text-[#dce4df]">
+              <span className="font-semibold">{row.tickerId}</span>{" "}
+              {formatEarningsDate(row.earnings!.date)}{" "}
+              <span className="text-[#89968f]">
+                ({formatEarningsWhen(row.earnings!)})
+              </span>
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <ul className="divide-y divide-white/5 sm:hidden">
+        {rows.map((row) => (
+          <li key={row.tickerId} className="px-4 py-3">
+            <div className="flex items-baseline justify-between gap-3">
+              <a
+                href={`#ticker-${row.tickerId}`}
+                className="font-semibold text-[#f4f7f5] no-underline"
+              >
+                {row.tickerId}
+              </a>
+              <span className="font-mono text-xs tabular-nums text-[#9aa9a1]">
+                {row.price != null ? formatPrice(row.price) : "—"}
+                {row.drawdownPct != null ? (
+                  <span className={row.drawdownPct <= -20 ? " text-rose-300" : ""}>
+                    {` · ${row.drawdownPct.toFixed(1)}%`}
+                  </span>
+                ) : null}
+                {row.rsi != null ? ` · RSI ${Math.round(row.rsi)}` : ""}
+              </span>
+            </div>
+            <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-[#89968f]">
+              {row.stance ? (
+                <span className={`font-semibold ${STANCE_TEXT[row.stance]}`}>{row.stance}</span>
+              ) : null}
+              {row.earnings ? (
+                <span
+                  className={
+                    row.earnings.daysAway <= EARNINGS_SOON_DAYS ? "text-amber-300" : ""
+                  }
+                >
+                  Earnings {formatEarningsDate(row.earnings.date)} ({formatEarningsWhen(row.earnings)})
+                </span>
+              ) : missingEarnings.includes(row.tickerId) ? (
+                <span>Earnings unavailable</span>
+              ) : null}
+            </div>
+            {row.topSignal ? (
+              <p className="mt-1.5 text-[13px] leading-snug text-[#bdc9c2]">
+                <span
+                  className={`mr-1.5 inline-block rounded-full px-1.5 py-px text-[9px] font-bold uppercase tracking-wide ${FLAG_STYLES[row.topSignal.flag]}`}
+                >
+                  {row.topSignal.flag}
+                </span>
+                {row.topSignal.text}
+              </p>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <div className="hidden overflow-x-auto sm:block">
+        <table className="w-full min-w-[46rem] text-left text-sm">
+          <thead>
+            <tr className="border-b border-white/8 font-mono text-[9px] uppercase tracking-[0.12em] text-[#65736d]">
+              <th className="px-5 py-2.5 font-semibold">Ticker</th>
+              <th className="px-3 py-2.5 text-right font-semibold">Price</th>
+              <th className="px-3 py-2.5 text-right font-semibold">vs 52w high</th>
+              <th className="px-3 py-2.5 text-right font-semibold">RSI</th>
+              <th className="px-3 py-2.5 font-semibold">Value</th>
+              <th className="px-3 py-2.5 font-semibold">Next earnings</th>
+              <th className="px-5 py-2.5 font-semibold">Top signal</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr
+                key={row.tickerId}
+                className="border-b border-white/5 align-top last:border-0 hover:bg-white/2"
+              >
+                <td className="px-5 py-3">
+                  <a
+                    href={`#ticker-${row.tickerId}`}
+                    className="font-semibold text-[#f4f7f5] no-underline hover:text-lime-300"
+                  >
+                    {row.tickerId}
+                  </a>
+                </td>
+                <td className="px-3 py-3 text-right font-mono tabular-nums text-[#dce4df]">
+                  {row.price != null ? formatPrice(row.price) : "—"}
+                </td>
+                <td
+                  className={`px-3 py-3 text-right font-mono tabular-nums ${
+                    row.drawdownPct != null && row.drawdownPct <= -20
+                      ? "text-rose-300"
+                      : "text-[#dce4df]"
+                  }`}
+                >
+                  {row.drawdownPct != null ? `${row.drawdownPct.toFixed(1)}%` : "—"}
+                </td>
+                <td
+                  className={`px-3 py-3 text-right font-mono tabular-nums ${
+                    row.rsi != null ? rsiClass(row.rsi) : "text-[#65736d]"
+                  }`}
+                >
+                  {row.rsi != null ? Math.round(row.rsi) : "—"}
+                </td>
+                <td className="px-3 py-3">
+                  {row.stance ? (
+                    <span className={`font-semibold ${STANCE_TEXT[row.stance]}`}>
+                      {row.stance}
+                    </span>
+                  ) : (
+                    <span className="text-[#65736d]">—</span>
+                  )}
+                  {row.forwardPe != null ? (
+                    <span className="ml-1.5 font-mono text-xs text-[#65736d]">
+                      {row.forwardPe.toFixed(row.forwardPe >= 100 ? 0 : 1)}× fwd
+                    </span>
+                  ) : null}
+                </td>
+                <td className="whitespace-nowrap px-3 py-3">
+                  {row.earnings ? (
+                    <>
+                      <div
+                        className={
+                          row.earnings.daysAway <= EARNINGS_SOON_DAYS
+                            ? "font-semibold text-amber-300"
+                            : "text-[#dce4df]"
+                        }
+                      >
+                        {formatEarningsDate(row.earnings.date)}
+                      </div>
+                      <div className="text-xs text-[#65736d]">
+                        {formatEarningsWhen(row.earnings)}
+                      </div>
+                    </>
+                  ) : (
+                    <span className="text-[#65736d]">
+                      {missingEarnings.includes(row.tickerId) ? "Unavailable" : "—"}
+                    </span>
+                  )}
+                </td>
+                <td className="max-w-md px-5 py-3 text-[13px] leading-snug text-[#bdc9c2]">
+                  {row.topSignal ? (
+                    <>
+                      <span
+                        className={`mr-1.5 inline-block rounded-full px-1.5 py-px text-[9px] font-bold uppercase tracking-wide ${FLAG_STYLES[row.topSignal.flag]}`}
+                      >
+                        {row.topSignal.flag}
+                      </span>
+                      {row.topSignal.text}
+                    </>
+                  ) : (
+                    <span className="text-[#65736d]">No material headlines</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="border-t border-white/8 px-5 py-2.5 font-mono text-[10px] text-[#65736d]">
+        Prices and RSI as of the last close before {formatHumanDate(generatedAt)}
+        {missingEarnings.length > 0
+          ? ` · Earnings dates could not be checked for ${missingEarnings.join(", ")}`
+          : ""}
+      </p>
+    </div>
+  );
+}
+
 function MeterCard({ meter }: { meter: FearGreedMeter }) {
   const shortLabel =
     meter.id === "cnn" ? "Stocks" : meter.id === "crypto" ? "Crypto" : "VIX";
@@ -194,71 +446,44 @@ function MeterCard({ meter }: { meter: FearGreedMeter }) {
   );
 }
 
-function ProxyBlock({ proxy }: { proxy: TickerGreedProxy }) {
-  if (proxy.error || proxy.score == null) {
-    return (
-      <div className="rounded-2xl border border-white/8 bg-white/2.5 px-4 py-6 text-center">
-        <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#65736d]">
-          Greed proxy
-        </div>
-        <p className="mt-2 text-sm italic text-[#65736d]">
-          {proxy.error || "Unavailable"}
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="rounded-2xl border border-white/8 bg-white/2.5 px-4 py-5">
-      <FearGreedDial
-        score={proxy.score}
-        band={proxy.band}
-        label="Greed proxy"
-        gradientId={`proxy-${proxy.tickerId.toLowerCase()}`}
-      />
-    </div>
-  );
-}
-
 function TickerValueCard({ valuation }: { valuation: TickerValuation }) {
   if (!hasValuationMetrics(valuation)) return null;
   const metrics = valuationMetrics(valuation);
   const context = valuationContextLine(valuation);
+  const note = valuation.valueInvestorNote?.trim();
 
   return (
-    <div className="border-b border-slate-100 px-5 py-3">
-      <div className="grid grid-cols-3 gap-x-3 gap-y-2 sm:grid-cols-6">
-        {metrics.map((metric) => (
-          <div key={metric.key}>
-            <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
-              {metric.label}
-            </div>
-            <div className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900">
-              {metric.value}
-            </div>
-          </div>
-        ))}
-      </div>
-      {context ? (
-        <p className="mt-2 text-xs leading-relaxed text-slate-500">{context}</p>
-      ) : null}
-      {valuation.valueInvestorNote?.trim() ? (
-        <div className="mt-1.5 flex items-start gap-2">
-          {valuation.valueStance ? (
-            <span
-              className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${VALUE_STANCE_STYLES[valuation.valueStance]}`}
-            >
-              {valuation.valueStance}
-            </span>
+    <div className="border-b border-white/8 px-5 py-3">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1.5">
+        {valuation.valueStance ? (
+          <span
+            className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${VALUE_STANCE_STYLES[valuation.valueStance]}`}
+          >
+            {valuation.valueStance}
+          </span>
+        ) : null}
+        <p className="min-w-0 flex-1 text-sm leading-relaxed text-[#bdc9c2]">
+          {context ? (
+            <span className="font-mono text-xs text-[#dce4df]">{context}</span>
           ) : null}
-          <p className="text-xs leading-relaxed text-slate-600">
-            <span className="font-semibold text-slate-700">
-              Value investor:{" "}
-            </span>
-            {valuation.valueInvestorNote.trim()}
-          </p>
+          {context && note ? " — " : null}
+          {note}
+        </p>
+      </div>
+      <Disclosure label="All multiples" className="mt-2">
+        <div className="grid grid-cols-3 gap-x-3 gap-y-2 sm:grid-cols-6">
+          {metrics.map((metric) => (
+            <div key={metric.key}>
+              <div className="text-[10px] font-bold uppercase tracking-wide text-[#65736d]">
+                {metric.label}
+              </div>
+              <div className="mt-0.5 text-sm font-semibold tabular-nums text-[#f4f7f5]">
+                {metric.value}
+              </div>
+            </div>
+          ))}
         </div>
-      ) : null}
+      </Disclosure>
     </div>
   );
 }
@@ -283,6 +508,11 @@ function TickerEarningsDates({ event }: { event: EarningsEvent }) {
             est: Boolean(event.nextDate) && event.nextConfirmed === false,
           })}
         </div>
+        {event.nextDate && event.nextTiming ? (
+          <div className="text-[10px] text-slate-400">
+            {event.nextTiming === "after-close" ? "After close" : "Before open"}
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -504,18 +734,12 @@ function SellTickerCard({ row }: { row: InsiderCluster }) {
   );
 }
 
-function InsiderTradesSection({ insiders }: { insiders?: InsiderBrief }) {
+function InsiderTradesSection({ insiders, index }: { insiders?: InsiderBrief; index: number }) {
   if (!insiders || !hasInsiderTrades(insiders)) {
     if (insiders?.error) {
       return (
         <section className="mb-12">
-          <div className="mb-5 flex items-center gap-3">
-            <span className="font-mono text-[10px] text-lime-300">02</span>
-            <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9aa9a1]">
-              Insider flow
-            </h2>
-            <span className="h-px flex-1 bg-white/8" />
-          </div>
+          <SectionHeading index={index} title="Insider buying" />
           <p className="italic text-slate-400">{insiders.error}</p>
         </section>
       );
@@ -541,54 +765,35 @@ function InsiderTradesSection({ insiders }: { insiders?: InsiderBrief }) {
 
   return (
     <section className="mb-12">
-      <div className="mb-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="font-mono text-[10px] text-lime-300">02</span>
-            <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9aa9a1]">
-              Insider flow
-            </h2>
-          </div>
-          <span className="rounded-full border border-lime-300/15 bg-lime-300/8 px-3 py-1.5 font-mono text-[9px] font-semibold uppercase tracking-widest text-lime-300">
-            {insiders.universeLabel || "S&P 500 + large caps"}
-          </span>
-        </div>
-        <h3 className="mt-4 max-w-2xl text-2xl font-semibold tracking-[-0.035em] text-[#f4f7f5]">
-          A shorter list of companies worth recognizing
-        </h3>
-        <p className="mt-2 max-w-3xl text-sm leading-6 text-[#9aa9a1]">
-          Smaller companies are filtered out. The remaining names are ranked by
-          unique insider buyers, then total reported purchase value.
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2 font-mono text-[9px] uppercase tracking-[0.08em] text-[#718079]">
-          <span className="rounded-full border border-white/8 bg-white/3 px-3 py-1.5">
-            {visibleTickerCount} names surfaced
-          </span>
-          <span className="rounded-full border border-white/8 bg-white/3 px-3 py-1.5">
-            {sp500Count} S&P 500
-          </span>
-          {(insiders.screenedOutTickerCount ?? 0) > 0 ? (
-            <span className="rounded-full border border-white/8 bg-white/3 px-3 py-1.5">
-              {insiders.screenedOutTickerCount} smaller names hidden
-            </span>
-          ) : null}
-          <span className="rounded-full border border-white/8 bg-white/3 px-3 py-1.5">
+      <SectionHeading
+        index={index}
+        title="Insider buying"
+        aside={
+          <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#65736d]">
             {insiders.windowLabel}
           </span>
-        </div>
-        <p className="mt-3 text-xs text-slate-400">
-          Trades from{" "}
+        }
+      />
+      <p className="mb-4 max-w-3xl text-sm leading-6 text-[#9aa9a1]">
+        Open-market purchases by executives and directors at{" "}
+        {insiders.universeLabel || "S&P 500 and large-cap"} companies, ranked
+        by number of buyers, then dollar value.
+        {(insiders.screenedOutTickerCount ?? 0) > 0
+          ? ` ${insiders.screenedOutTickerCount} smaller companies hidden.`
+          : ""}{" "}
+        <span className="text-xs text-[#65736d]">
+          Source:{" "}
           <a
             href={insiders.sourceUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="font-medium text-teal-800 underline decoration-teal-800/30 underline-offset-2 hover:decoration-teal-800"
+            className="text-[#9aa9a1] underline decoration-white/20 underline-offset-2 hover:text-lime-300"
           >
             {insiders.sourceName}
           </a>
-          ; size and company profiles from Stock Analysis.
-        </p>
-      </div>
+          {visibleTickerCount > 0 ? ` · ${visibleTickerCount} names, ${sp500Count} in the S&P 500` : ""}
+        </span>
+      </p>
 
       {rankedBuys.length > 0 ? (
         <div>
@@ -643,6 +848,32 @@ function formatMoveAction(move: WhaleManagerMove) {
 
 const NOTABLE_ADDS_LIMIT = 7;
 
+function BulletItem({ bullet }: { bullet: BriefBullet }) {
+  return (
+    <li className="text-[15px] leading-relaxed text-slate-800">
+      <span
+        className={`mr-2 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${FLAG_STYLES[bullet.flag]}`}
+      >
+        {bullet.flag}
+      </span>
+      {bullet.text}
+      {bullet.sourceUrl ? (
+        <>
+          {" "}
+          <a
+            href={bullet.sourceUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-sm font-medium text-teal-800 underline decoration-teal-800/30 underline-offset-2 hover:decoration-teal-800"
+          >
+            {bullet.sourceName || "Source"}
+          </a>
+        </>
+      ) : null}
+    </li>
+  );
+}
+
 function SectorCard({ sector }: { sector: SectorConfig }) {
   const pill = TICKER_PILL[sector.id] ?? "border border-white/10 bg-white/5 text-[#a5b2ac]";
 
@@ -672,30 +903,22 @@ function SectorCard({ sector }: { sector: SectorConfig }) {
           ))}
         </ul>
       </div>
-      <div className="min-w-0">
-        <TradingViewChart compact symbol={sector.tradingViewSymbol} />
-      </div>
+      <Disclosure label="Chart" className="min-w-0 px-5 py-3">
+        <TradingViewChart compact symbol={sector.tradingViewSymbol} height={300} />
+      </Disclosure>
     </article>
   );
 }
 
-function SectorsSection() {
+function SectorsSection({ index }: { index: number }) {
   return (
     <section className="mb-12">
-      <div className="mb-5">
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-[10px] text-lime-300">05</span>
-          <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9aa9a1]">
-            Sector rotation
-          </h2>
-          <span className="h-px flex-1 bg-white/8" />
-        </div>
-        <p className="mt-1.5 text-xs text-slate-400">
-          Same daily RSI charts as the watchlist. Scan pairs for leadership
-          shifts and RSI extremes — no headlines.
-        </p>
-      </div>
-      <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <SectionHeading index={index} title="Sector ETFs" />
+      <p className="mb-4 text-sm text-[#9aa9a1]">
+        Reference ETFs for spotting sector leadership. Open a chart to compare
+        price and RSI.
+      </p>
+      <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {SECTORS.map((sector) => (
           <SectorCard key={sector.id} sector={sector} />
         ))}
@@ -704,7 +927,7 @@ function SectorsSection() {
   );
 }
 
-function WhaleWatchSection({ whales }: { whales?: WhaleBrief }) {
+function WhaleWatchSection({ whales, index }: { whales?: WhaleBrief; index: number }) {
   if (!whales) return null;
   const notableBuys = whales.notableBuys.slice(0, NOTABLE_ADDS_LIMIT);
   const hasBody =
@@ -715,37 +938,35 @@ function WhaleWatchSection({ whales }: { whales?: WhaleBrief }) {
 
   const filingNote =
     whales.filingsSoFar != null && whales.filingsTotal != null
-      ? `${whales.filingsSoFar} of ${whales.filingsTotal} superinvestor 13Fs in`
+      ? `${whales.filingsSoFar} of ${whales.filingsTotal} filed`
       : null;
+  const topClustered = whales.clusteredBuys
+    .slice(0, 4)
+    .map((row) => `${row.ticker} (${row.buyerCount} funds)`)
+    .join(", ");
 
   return (
     <section className="mb-12">
-      <div className="mb-4">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <span className="font-mono text-[10px] text-lime-300">03</span>
-            <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9aa9a1]">
-              Institutional flow
-            </h2>
-          </div>
-          <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#65736d]">
+      <SectionHeading
+        index={index}
+        title="Superinvestor 13Fs"
+        aside={
+          <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#65736d]">
             {[whales.quarterLabel, filingNote].filter(Boolean).join(" · ")}
-          </p>
-        </div>
-        <p className="mt-1.5 text-xs text-slate-400">
-          Data from{" "}
-          <a
-            href={whales.sourceUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-teal-800 underline decoration-teal-800/30 underline-offset-2 hover:decoration-teal-800"
-          >
-            {whales.sourceName}
-          </a>
-          , which tracks superinvestor 13F filings.
-        </p>
-      </div>
-
+          </span>
+        }
+      />
+      <p className="mb-3 text-sm leading-6 text-[#9aa9a1]">
+        Quarterly holdings, filed up to 45 days after quarter end — slow-moving
+        context, not today&apos;s trades.
+        {topClustered ? (
+          <>
+            {" "}Most-bought:{" "}
+            <span className="font-semibold text-[#dce4df]">{topClustered}</span>.
+          </>
+        ) : null}
+      </p>
+      <Disclosure label="Show 13F briefing, clustered buys, and notable adds">
       <div className="market-surface overflow-hidden rounded-3xl border border-white/8 bg-[#0d1311]">
         {whales.briefing?.trim() ? (
           <div className="border-b border-slate-100 px-5 py-5">
@@ -753,11 +974,19 @@ function WhaleWatchSection({ whales }: { whales?: WhaleBrief }) {
               {whales.briefing}
             </p>
             <p className="mt-3 text-xs leading-relaxed text-slate-400">
-              13F holdings are quarter-end snapshots, filed up to 45 days later
-              — not live trades.
               {whales.buyAddCount
-                ? ` ${whales.buyAddCount} buys/adds reported so far this quarter.`
+                ? `${whales.buyAddCount} buys/adds reported so far this quarter. `
                 : ""}
+              Data from{" "}
+              <a
+                href={whales.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline decoration-white/20 underline-offset-2 hover:text-lime-300"
+              >
+                {whales.sourceName}
+              </a>
+              .
             </p>
           </div>
         ) : null}
@@ -851,6 +1080,7 @@ function WhaleWatchSection({ whales }: { whales?: WhaleBrief }) {
         </div>
 
       </div>
+      </Disclosure>
     </section>
   );
 }
@@ -884,58 +1114,58 @@ export default async function MarketsPage({
   }
 
   const meters = brief.sentiment?.meters ?? [];
-  const proxyByTicker = new Map(
-    (brief.sentiment?.tickers ?? []).map(
-      (proxy) => [proxy.tickerId, proxy] as const,
-    ),
-  );
   const earningsByTicker = new Map(
     brief.earningsCalendar.map((event) => [event.tickerId, event] as const),
   );
-  const valuationRows = brief.valuation ?? [];
   const valuationByTicker = new Map(
-    valuationRows.map((row) => [row.tickerId, row] as const),
+    (brief.valuation ?? []).map((row) => [row.tickerId, row] as const),
   );
-  const insiders = brief.insiders;
-
-  const dateLabel = formatTitleDate(brief.generatedAt);
+  const rows = buildWatchlistRows(brief);
+  const rowByTicker = new Map(rows.map((row) => [row.tickerId, row] as const));
+  const missingEarnings = earningsUnavailable(brief);
 
   return (
     <main className="markets-page min-h-screen text-[#f4f7f5]">
-      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
-        <header className="relative mb-12 overflow-hidden rounded-4xl border border-white/8 bg-[#0d1311]/90 px-6 py-8 sm:px-9 sm:py-10">
-          <div className="pointer-events-none absolute -right-20 -top-32 h-80 w-80 rounded-full bg-lime-300/8 blur-3xl" />
-          <div className="relative">
-            <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-lime-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-lime-300 shadow-[0_0_12px_rgba(190,242,100,0.8)]" />
-                Daily market intelligence
-              </div>
-              <div className="rounded-full border border-white/8 bg-white/3 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-[#718079]">
-                Stocks · Crypto · Macro
-              </div>
-            </div>
-            <p className="font-mono text-xs uppercase tracking-[0.14em] text-[#718079]">
-              {dateLabel}
+      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+        <header className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-white/8 pb-6">
+          <div>
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-lime-300">
+              Daily markets brief
             </p>
-            <h1 className="mt-3 max-w-3xl text-4xl font-semibold tracking-[-0.055em] sm:text-6xl">
-              Markets brief
+            <h1 className="mt-2 text-3xl font-semibold tracking-[-0.045em] sm:text-4xl">
+              {formatTitleDate(brief.generatedAt)}
             </h1>
-            <p className="mt-5 max-w-2xl text-sm leading-7 text-[#9aa9a1] sm:text-base">
-              A signal-first view of sentiment, insider activity, institutional
-              moves, valuation, charts, sector rotation, and earnings.
-            </p>
           </div>
+          <nav className="flex flex-wrap gap-2 font-mono text-[10px] uppercase tracking-[0.1em]">
+            {[
+              ["#watchlist", "Watchlist"],
+              ["#pulse", "Sentiment"],
+              ["#details", "Ticker notes"],
+              ["#insiders", "Insiders"],
+              ["#sectors", "Sectors"],
+            ].map(([href, label]) => (
+              <a
+                key={href}
+                href={href}
+                className="rounded-full border border-white/8 bg-white/3 px-3 py-1.5 text-[#9aa9a1] no-underline hover:border-lime-300/30 hover:text-lime-300"
+              >
+                {label}
+              </a>
+            ))}
+          </nav>
         </header>
 
-        <section className="mb-12">
-          <div className="mb-5 flex items-center gap-3">
-            <span className="font-mono text-[10px] text-lime-300">01</span>
-            <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9aa9a1]">
-              Market pulse
-            </h2>
-            <span className="h-px flex-1 bg-white/8" />
-          </div>
+        <section id="watchlist" className="mb-10 scroll-mt-6">
+          <SectionHeading index={1} title="Watchlist at a glance" />
+          <WatchlistSummary
+            rows={rows}
+            generatedAt={brief.generatedAt}
+            missingEarnings={missingEarnings}
+          />
+        </section>
+
+        <section id="pulse" className="mb-10 scroll-mt-6">
+          <SectionHeading index={2} title="Market sentiment" />
           {meters.length === 0 ? (
             <p className="italic text-slate-400">No market meters available.</p>
           ) : (
@@ -952,34 +1182,27 @@ export default async function MarketsPage({
           ) : null}
         </section>
 
-        <InsiderTradesSection insiders={insiders} />
-
-        <WhaleWatchSection whales={brief.whales} />
-
-        <section className="mb-12">
-          <div className="mb-5 flex items-center gap-3">
-            <span className="font-mono text-[10px] text-lime-300">04</span>
-            <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9aa9a1]">
-              Watchlist
-            </h2>
-            <span className="h-px flex-1 bg-white/8" />
-          </div>
-          <div className="space-y-8">
+        <section id="details" className="mb-10 scroll-mt-6">
+          <SectionHeading index={3} title="Ticker notes" />
+          <div className="space-y-5">
             {TICKERS.map((ticker) => {
               const section = brief.tickers.find((t) => t.id === ticker.id);
-              const proxy = proxyByTicker.get(ticker.id);
+              const row = rowByTicker.get(ticker.id);
               const earnings = earningsByTicker.get(ticker.id);
               const valuation = valuationByTicker.get(ticker.id);
-              const sessionContext = section?.overnightOpener?.trim();
+              const bullets = section?.bullets ?? [];
+              const signal = bullets.filter((bullet) => bullet.flag !== "Noise");
+              const noise = bullets.filter((bullet) => bullet.flag === "Noise");
               const pill =
                 TICKER_PILL[ticker.id] ?? "bg-slate-100 text-slate-600";
 
               return (
                 <article
                   key={ticker.id}
-                  className="overflow-hidden rounded-3xl border border-white/8 bg-[#0d1311] transition-colors hover:border-white/14"
+                  id={`ticker-${ticker.id}`}
+                  className="scroll-mt-6 overflow-hidden rounded-3xl border border-white/8 bg-[#0d1311] transition-colors hover:border-white/14"
                 >
-                  <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
+                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/8 px-5 py-4">
                     <div className="min-w-0">
                       <span
                         className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold ${pill}`}
@@ -989,80 +1212,75 @@ export default async function MarketsPage({
                       <span className="ml-2 text-lg font-semibold tracking-[-0.02em] text-[#f4f7f5]">
                         {ticker.label}
                       </span>
+                      {row?.price != null ? (
+                        <div className="mt-1.5 font-mono text-xs text-[#9aa9a1]">
+                          {formatPrice(row.price)}
+                          {row.drawdownPct != null
+                            ? ` · ${row.drawdownPct.toFixed(1)}% vs 52w high`
+                            : ""}
+                          {row.rsi != null ? ` · RSI ${Math.round(row.rsi)}` : ""}
+                        </div>
+                      ) : null}
                     </div>
                     {earnings ? <TickerEarningsDates event={earnings} /> : null}
                   </div>
 
                   {valuation ? <TickerValueCard valuation={valuation} /> : null}
 
-                  <div className="space-y-4 px-5 py-5">
-                    <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_11rem] sm:items-start">
-                      <div className="min-w-0 space-y-3">
-                        <ul className="space-y-3">
-                          {sessionContext ? (
-                            <li className="text-[15px] leading-relaxed text-slate-800">
-                              <span className="mr-2 inline-block rounded-full border border-sky-400/20 bg-sky-400/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sky-300">
-                                Session
-                              </span>
-                              {sessionContext}
-                            </li>
-                          ) : null}
-                          {section?.bullets?.length ? (
-                            section.bullets.map((bullet, index) => (
-                              <li
-                                key={`${ticker.id}-${index}`}
-                                className="text-[15px] leading-relaxed text-slate-800"
-                              >
-                                <span
-                                  className={`mr-2 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${FLAG_STYLES[bullet.flag]}`}
-                                >
-                                  {bullet.flag}
-                                </span>
-                                {bullet.text}
-                                {bullet.sourceUrl ? (
-                                  <>
-                                    {" "}
-                                    <a
-                                      href={bullet.sourceUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="text-sm font-medium text-teal-800 underline decoration-teal-800/30 underline-offset-2 hover:decoration-teal-800"
-                                    >
-                                      {bullet.sourceName || "Source"}
-                                    </a>
-                                  </>
-                                ) : null}
-                              </li>
-                            ))
-                          ) : (
-                            <li className="text-[15px] text-slate-500">
-                              No material headlines in the last 24 hours.
-                            </li>
-                          )}
-                        </ul>
-
-                        <div className="rounded-2xl border border-white/6 bg-white/2.5 px-4 py-3 text-sm leading-relaxed text-[#bdc9c2]">
-                          <span className="font-semibold text-[#f4f7f5]">
-                            Why it matters:{" "}
-                          </span>
-                          {section?.whyItMatters || "Limited coverage today."}
-                        </div>
-                      </div>
-
-                      {proxy ? (
-                        <div className="sm:w-44 sm:justify-self-end">
-                          <ProxyBlock proxy={proxy} />
-                        </div>
-                      ) : null}
-                    </div>
-
-                    {ticker.tradingViewSymbol ? (
-                      <TradingViewChart symbol={ticker.tradingViewSymbol} />
+                  <div className="space-y-3 px-5 py-4">
+                    {row?.sessionContext ? (
+                      <p className="text-[15px] leading-relaxed text-slate-800">
+                        <span className="mr-2 inline-block rounded-full border border-sky-400/20 bg-sky-400/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sky-300">
+                          Session
+                        </span>
+                        {row.sessionContext}
+                      </p>
+                    ) : null}
+                    {signal.length > 0 ? (
+                      <ul className="space-y-2.5">
+                        {signal.map((bullet, index) => (
+                          <BulletItem
+                            key={`${ticker.id}-${index}`}
+                            bullet={bullet}
+                          />
+                        ))}
+                      </ul>
                     ) : (
-                      <p className="rounded-2xl border border-white/6 bg-white/2.5 px-4 py-3 text-sm italic text-[#65736d]">
-                        No public TradingView chart (private company).
+                      <p className="text-[15px] text-slate-500">
+                        {bullets.length > 0
+                          ? "Only low-signal coverage in the last 24 hours."
+                          : "No material headlines in the last 24 hours."}
                       </p>
                     )}
+                    {section?.whyItMatters && signal.length > 0 ? (
+                      <p className="text-sm leading-relaxed text-[#9aa9a1]">
+                        <span className="font-semibold text-[#dce4df]">
+                          Why it matters:{" "}
+                        </span>
+                        {section.whyItMatters}
+                      </p>
+                    ) : null}
+                    <div className="flex flex-col gap-2 pt-1">
+                      {noise.length > 0 ? (
+                        <Disclosure
+                          label={`${noise.length} low-signal headline${noise.length === 1 ? "" : "s"}`}
+                        >
+                          <ul className="space-y-2.5">
+                            {noise.map((bullet, index) => (
+                              <BulletItem
+                                key={`${ticker.id}-noise-${index}`}
+                                bullet={bullet}
+                              />
+                            ))}
+                          </ul>
+                        </Disclosure>
+                      ) : null}
+                      {ticker.tradingViewSymbol ? (
+                        <Disclosure label="Price chart with RSI">
+                          <TradingViewChart symbol={ticker.tradingViewSymbol} />
+                        </Disclosure>
+                      ) : null}
+                    </div>
                   </div>
                 </article>
               );
@@ -1070,10 +1288,18 @@ export default async function MarketsPage({
           </div>
         </section>
 
-        <SectorsSection />
+        <div id="insiders" className="scroll-mt-6">
+          <InsiderTradesSection insiders={brief.insiders} index={4} />
+          <WhaleWatchSection whales={brief.whales} index={5} />
+        </div>
+
+        <div id="sectors" className="scroll-mt-6">
+          <SectorsSection index={6} />
+        </div>
 
         <footer className="border-t border-white/8 pt-6 text-center font-mono text-[10px] uppercase tracking-[0.12em] text-[#65736d]">
-          Charts by TradingView · Generated by Daily Emails
+          Charts by TradingView · Generated by Daily Emails ·{" "}
+          {formatHumanDate(brief.generatedAt)}
         </footer>
       </div>
     </main>

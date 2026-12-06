@@ -154,7 +154,7 @@ For each country region:
 - Choose the ${LOCAL_ITEM_COUNT} most important trends (news, civic, markets, culture, or widely discussed events). Skip leftover sports or trivial celebrity noise when better options exist.
 - Return exactly those items, most important first.
 - titleEn: English search-query translation; keep globally known proper nouns in Latin script.
-- descriptionEn: 1–2 English sentences — what the topic is and why it is rising. Ground claims only in the provided title, traffic, and news headline. Do not invent facts. If news is missing, say it is searching highly without inventing a cause.
+- descriptionEn: 1–2 English sentences — what the topic is and why it is rising. Ground claims only in the provided title, traffic, and news headline. Do not invent facts. If there is no news headline and the title alone does not explain the topic, return an empty string — never pad with search counts, "significant public interest", or "the reason is not specified".
 
 CRITICAL language rules:
 - Output MUST be entirely in English.
@@ -189,7 +189,7 @@ ${regionJobs
         ids.push(id);
         enrichments.set(id, {
           titleEn: item.titleEn.trim() || id,
-          descriptionEn: item.descriptionEn.trim() || undefined,
+          descriptionEn: meaningfulTrendDescription(item.descriptionEn),
         });
       }
       if (ids.length > 0) selectedIds.set(regionId, ids);
@@ -202,6 +202,25 @@ ${regionJobs
   }
 
   return { enrichments, selectedIds };
+}
+
+/** Sentences that restate traffic or admit the cause is unknown add nothing to the title. */
+const FILLER_SENTENCE = [
+  /\b(reason|cause|context|details?)\b[^.]*\b(not|isn't|is not|un)(specified|clear|known|available|provided)/i,
+  /\bnot (specified|provided|clear|known)\b/i,
+  /\b(over|more than|around|about) [\d,.]+\+? searches\b/i,
+  /\b(significant|notable|high|growing|strong) (public |search )?(interest|attention)\b/i,
+  /\bis (currently )?(trending|searching highly|rising in searches)\b/i,
+];
+
+/** Drop filler sentences from a trend description; returns undefined when nothing useful is left. */
+export function meaningfulTrendDescription(value: string | null | undefined): string | undefined {
+  const sentences = (value ?? "").trim().match(/[^.!?]+[.!?]*/g) ?? [];
+  const kept = sentences
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence && !FILLER_SENTENCE.some((pattern) => pattern.test(sentence)));
+  const text = kept.join(" ").trim();
+  return text.length >= 20 ? text : undefined;
 }
 
 function toBriefItem(

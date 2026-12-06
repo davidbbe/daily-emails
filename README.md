@@ -7,14 +7,14 @@ Two daily emails at 09:00 UTC: a market and tech digest, and a separate analytic
 Every day at **09:00 UTC** (Hobby timing may land anytime in the 09:00–09:59 window), Vercel Cron hits `/api/daily-brief`, which:
 
 1. Pulls the last 24 hours of Google News headlines for **TSLA, MU, META, BTC, AVGO, CRCL, SPCX, MSFT**
-2. Checks for speeches/announcements by **Andrej Karpathy, Jensen Huang, Alex Karp, Sam Altman, Elon Musk, Donald Trump** — only names with a market-moving remark are included. Musk/Trump use their own last-24h posts (X / Truth Social) and can include **two** items each
-3. Pulls previous + next earnings report dates for public tickers on the watchlist
+2. Checks for speeches/announcements by **Andrej Karpathy, Jensen Huang, Alex Karp, Sam Altman, Elon Musk, Donald Trump** — the model rates each remark's market impact (high / medium / low / none) and only high or medium remarks are included, so feuds, crime, sports, and general politics are dropped. Musk/Trump use their own last-24h posts (X / Truth Social) and can include **two** items each
+3. Pulls previous + next earnings report dates (with before-open / after-close timing and confirmed vs estimated) for public tickers on the watchlist from Nasdaq, falling back to Stock Analysis. Tickers whose sources all fail are labeled unavailable on the page rather than hidden
 4. Pulls **Fear & greed** meters (CNN equities, Crypto Alternative.me, VIX) plus a per-ticker greed proxy (52-week range + RSI)
 5. Pulls **open-market Form 4 buys and sells** from [OpenInsider](http://openinsider.com/) filed in the last 24 hours (officer-weighted, watchlist hits, clustered buys), filtered to the S&P 500 and $10B+ large caps
 6. Pulls **superinvestor 13F activity** from [Dataroma](https://www.dataroma.com/m/home.php) (clustered buys, notable adds, recent Form 4) and writes a short whale briefing
 7. Pulls Google Trends top searches (Trending Now) for:
    - **United States** — top 10 (with traffic + related news; non-English titles translated)
-   - **Thailand** — a pool of rising searches, then the **3 most important** items with English titles and 1–2 sentence descriptions (no local-language text).
+   - **Thailand** — a pool of rising searches, then the **3 most important** items with English titles and 1–2 sentence descriptions (no local-language text). Descriptions that only restate search counts or say the cause is unknown are dropped, leaving the title
    - Uses the Trending Now batch, then the public trends page when that batch is empty, and the daily RSS list if the page is unavailable. Sports-category rows are dropped whenever categories are present
 8. Flags topics rising in **2+ regions**
 9. Pulls the highest-scoring Reddit posts from the last 24 hours (title, link, and a preview for direct images, galleries, and videos) for configured subreddits. Reddit’s own RSS feeds stopped on 18 Nov 2026; the digest reads the [Arctic Shift](https://arctic-shift.photon-reddit.com) public archive instead. One subreddit failing does not drop the others
@@ -30,7 +30,17 @@ Configurable lists live in `src/lib/config.ts` (`TICKERS`, `PEOPLE`, `TREND_REGI
 
 ## Hosted markets page
 
-Fear & greed, insider trades, whale watch, watchlist notes with session context, greed proxies, **TradingView** charts, and earnings render at a **shareable URL**. Anyone with the valid link can view the page without a Vercel account:
+The watchlist, sentiment, ticker notes, insider buying, superinvestor 13Fs, and sector ETFs render at a **shareable URL**. Anyone with the valid link can view the page without a Vercel account.
+
+Page layout, top to bottom:
+
+1. **Watchlist at a glance** — one row per ticker: last price, % below the 52-week high, RSI, valuation stance and forward PE, next earnings (date, days away, timing, estimated), and the strongest headline (Actionable, else Watch). Reports within 14 days are highlighted in a strip above the table. Phones get a stacked list instead of a table.
+2. **Market sentiment** — Stocks and Crypto fear & greed and the VIX.
+3. **Ticker notes** — per-ticker valuation summary (all multiples behind a toggle), session context only when a real session headline exists, Actionable and Watch bullets, and why it matters. Noise bullets and the TradingView chart are collapsed; charts load only when opened.
+4. **Insider buying**, then **Superinvestor 13Fs** (quarterly data, collapsed behind a one-line summary).
+5. **Sector ETFs** — reference cards with charts on demand.
+
+The URL format:
 
 ```
 https://your-app.vercel.app/markets/<MARKETS_PAGE_SECRET>
@@ -64,13 +74,13 @@ All LLM calls go through **Vercel AI Gateway** using the [AI SDK](https://ai-sdk
 
 | Email / page section                                      | Data source (no AI)                                                                                                                                                | LLM / API used                                                                                                                  |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| **Session context** _(hosted watchlist)_                  | Google News RSS — last 24h per ticker                                                                                                                              | Same core brief call — one pre-market / after-hours / crypto-session line inside each related ticker card                       |
+| **Session context** _(hosted watchlist)_                  | Google News RSS — last 24h per ticker                                                                                                                              | Same core brief call — one pre-market / after-hours / crypto-session line inside each related ticker card, only when a headline supports it (filler such as "unavailable" is never shown)                       |
 | **Full markets brief CTA** _(email → hosted page)_        | Link built from `APP_BASE_URL` + `MARKETS_PAGE_SECRET`                                                                                                             | **No LLM**                                                                                                                      |
 | **Fear & greed** _(hosted page)_                          | CNN F&G, Alternative.me Crypto F&G, VIX via feargreedchart; equities via Stock Analysis (52w + RSI14); BTC via CoinGecko                                           | **No LLM** — value dial + Lean buy / Neutral / Patience stance per ticker (symbols follow config; unavailable quotes are labeled)                              |
 | **Insider trades** _(hosted page)_                        | [OpenInsider](http://openinsider.com/) SEC Form 4 open-market P/S filed in the last 24 hours (buys $25k+, sells $100k+; clusters + watchlist)                      | **No LLM** — tables stay data-backed. Falls back to the latest filing day on weekends / Monday 09:00 UTC.                       |
 | **Whale watch** _(hosted page)_                           | [Dataroma](https://www.dataroma.com/m/home.php) superinvestor 13Fs (clustered buys, manager adds) + Form 4 realtime buys                                           | AI Gateway — briefing, sector themes, watchlist overlap. Tables stay data-backed. 13Fs lag up to 45 days.                       |
 | **Markets + TradingView** _(hosted page)_                 | Google News RSS — last 24h; charts via TradingView embeds (`tradingViewSymbol` in config)                                                                          | Core brief: 3–5 bullets with **Watch / Noise / Actionable** flags, **source links**, **why it matters**                         |
-| **Earnings & catalysts** _(hosted page)_                  | Stock Analysis earnings calendar (prev + next report dates)                                                                                                        | **No LLM** — skips tickers without an `earningsSymbol`                                                                                                   |
+| **Earnings & catalysts** _(hosted page)_                  | Nasdaq earnings date + earnings surprise APIs (next date, timing, confirmed/estimated, last report); Stock Analysis as fallback                                      | **No LLM** — skips tickers without an `earningsSymbol`; failed lookups are labeled unavailable                                                                                                   |
 | **Speeches & announcements** _(email)_                    | Google News RSS — last 24h per person; **Elon Musk** via FxTwitter timeline, **Donald Trump** via trumpstruth.org RSS (own posts, last 24h)                         | Core brief: reviews all items; Musk/Trump keep **up to two** market/crypto-moving posts with original-post links; others keep **one** or are omitted |
 | **Web trends · United States**                            | Google Trends Trending Now (`geo=US`): batch, then the public trends page, then daily RSS. Sports filtered when categories exist                                  | Optional translation when non-English. Related headlines come from the news lookup, then a matching RSS item                    |
 | **Web trends · Thailand**                                 | Google Trends Trending Now (`geo=TH`): same fallback order; Sports filtered when categories exist                                                                  | English title + 1–2 sentence description for the **3 most important** items (no local-language text)                            |

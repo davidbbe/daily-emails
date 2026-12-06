@@ -74,6 +74,8 @@ export type ResearchBundle = {
   /** Feed failures are distinct from a successful feed with no recent items. */
   feedErrors?: Record<string, string>;
   earnings: EarningsDates[];
+  /** Watchlist tickers whose earnings sources all failed (not the same as no scheduled date). */
+  earningsFailed?: string[];
   trends: Record<TrendRegionId, TrendItem[]>;
   reddit: RedditSubFeed[];
   /** GA4 site overviews — pass-through, no LLM; empty when creds missing */
@@ -471,7 +473,10 @@ export async function collectResearch(hours = 24): Promise<ResearchBundle> {
   const [news, earnings, reddit, , sites, sentiment, insiders, whales, valuation, gcpBilling] =
     await Promise.all([
     collectNewsFeeds(hours),
-    collectEarningsCalendar(),
+    collectEarningsCalendar().catch((error) => {
+      console.warn("earnings fetch failed", error);
+      return { events: [] as EarningsDates[], failed: TICKERS.filter((t) => t.earningsSymbol).map((t) => t.id) };
+    }),
     collectRedditTops().catch((error) => {
       console.warn("reddit fetch failed", error);
       return [] as RedditSubFeed[];
@@ -526,7 +531,8 @@ export async function collectResearch(hours = 24): Promise<ResearchBundle> {
     collectedAt: new Date().toISOString(),
     windowHours: hours,
     ...news,
-    earnings,
+    earnings: earnings.events,
+    earningsFailed: earnings.failed,
     trends,
     reddit,
     sites,
