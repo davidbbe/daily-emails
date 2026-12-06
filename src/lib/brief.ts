@@ -134,7 +134,19 @@ const nullableSourceIndex = z.number().int().nullable().transform((value) => val
 
 /** How likely a person's remark is to move stock or crypto prices. Only high/medium reach the email. */
 export const MARKET_IMPACT = ["high", "medium", "low", "none"] as const;
-const marketImpactSchema = z.enum(MARKET_IMPACT);
+export type MarketImpact = (typeof MARKET_IMPACT)[number];
+/**
+ * The wire schema still advertises the strict enum, but validation accepts any string so
+ * one odd value ("High", "moderate") cannot fail the whole core brief. Unrecognized
+ * ratings count as "low" and are filtered out like other low-impact remarks.
+ */
+const marketImpactSchema = z
+  .string()
+  .meta({ enum: [...MARKET_IMPACT] })
+  .transform((value): MarketImpact => {
+    const normalized = value.trim().toLowerCase();
+    return (MARKET_IMPACT as readonly string[]).includes(normalized) ? (normalized as MarketImpact) : "low";
+  });
 const SHOWN_IMPACT = new Set<string>(["high", "medium"]);
 
 const coreBriefSchema = z.object({

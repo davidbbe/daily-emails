@@ -63,8 +63,8 @@ test("earnings fall back to Stock Analysis and report tickers whose sources all 
   assert.deepEqual(events.find((event) => event.tickerId === "TSLA"), {
     tickerId: "TSLA", previousDate: "2026-10-21", nextDate: "2099-01-27", nextConfirmed: false,
   });
-  // META: Nasdaq failed but Stock Analysis answered with no dates — that is not an outage.
-  assert.ok(!failed.includes("META"));
+  // META: Nasdaq failed and Stock Analysis answered with no dates — still an outage, not "no date".
+  assert.ok(failed.includes("META"));
   assert.ok(!events.some((event) => event.tickerId === "META"));
   assert.ok(failed.includes("AVGO") && failed.includes("MSFT"));
   assert.ok(!failed.includes("BTC"), "tickers without an earnings symbol are never checked");

@@ -201,7 +201,7 @@ test("all five structured AI calls validate and enrich the daily brief", async (
     let object: unknown;
     if (properties.tickers) {
       kinds.add("core");
-      object = { tickers: [{ id: "TSLA", label: "Tesla", bullets: [{ text: "Sourced catalyst", flag: "Watch", sourceIndex: 0 }], whyItMatters: "A catalyst.", overnightOpener: "Session context." }], people: [{ id: "musk", name: "Elon Musk", summary: null, quote: null, sourceIndex: null, items: [{ summary: "A sourced remark.", quote: null, sourceIndex: 0, marketImpact: "high" }, { summary: "An unsupported remark.", quote: null, sourceIndex: null, marketImpact: "medium" }] }] };
+      object = { tickers: [{ id: "TSLA", label: "Tesla", bullets: [{ text: "Sourced catalyst", flag: "Watch", sourceIndex: 0 }], whyItMatters: "A catalyst.", overnightOpener: "Session context." }], people: [{ id: "musk", name: "Elon Musk", summary: null, quote: null, sourceIndex: null, items: [{ summary: "A sourced remark.", quote: null, sourceIndex: 0, marketImpact: "High" }, { summary: "An unsupported remark.", quote: null, sourceIndex: null, marketImpact: "medium" }, { summary: "An unrated remark.", quote: null, sourceIndex: 0, marketImpact: "moderate" }] }] };
     } else if (properties.items) {
       kinds.add("us"); object = { items: [{ id: "us:0", titleEn: "Gold", newsTitleEn: null }] };
     } else if (properties.regions) {
@@ -217,7 +217,9 @@ test("all five structured AI calls validate and enrich the daily brief", async (
   assert.equal(kinds.size, 5);
   assert.equal(brief.model, "openai/gpt-5-mini");
   assert.equal(brief.people[0].items[0].sourceUrl, "https://example.com/post");
+  // "High" is accepted despite its case; an unrecognized rating is dropped, not a schema failure.
   assert.equal(brief.people[0].items.length, 1);
+  assert.equal(brief.people[0].items[0].summary, "A sourced remark.");
   assert.equal(brief.people[0].items[0].quote, undefined);
   assert.equal(brief.tickers[0].bullets[0].sourceUrl, "https://example.com/news");
   assert.equal(brief.valuation[0].valueStance, "Fair");

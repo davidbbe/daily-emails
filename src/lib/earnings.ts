@@ -58,9 +58,16 @@ function todayUtc(): Date {
   );
 }
 
-async function fetchJson(url: string): Promise<unknown> {
+// Nasdaq's API rejects requests that do not look like they come from nasdaq.com.
+const NASDAQ_HEADERS = {
+  "Accept-Language": "en-US,en;q=0.9",
+  Origin: "https://www.nasdaq.com",
+  Referer: "https://www.nasdaq.com/",
+};
+
+async function fetchJson(url: string, extraHeaders: Record<string, string> = {}): Promise<unknown> {
   const response = await fetch(url, {
-    headers: { Accept: "application/json", "User-Agent": USER_AGENT },
+    headers: { Accept: "application/json", "User-Agent": USER_AGENT, ...extraHeaders },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -110,8 +117,8 @@ export function latestNasdaqReportDate(json: NasdaqSurpriseResponse): string | u
 async function fetchNasdaqEarnings(symbol: string): Promise<EarningsFields | null> {
   const encoded = encodeURIComponent(symbol.toUpperCase());
   const [dateResult, surpriseResult] = await Promise.allSettled([
-    fetchJson(`https://api.nasdaq.com/api/analyst/${encoded}/earnings-date`),
-    fetchJson(`https://api.nasdaq.com/api/company/${encoded}/earnings-surprise`),
+    fetchJson(`https://api.nasdaq.com/api/analyst/${encoded}/earnings-date`, NASDAQ_HEADERS),
+    fetchJson(`https://api.nasdaq.com/api/company/${encoded}/earnings-surprise`, NASDAQ_HEADERS),
   ]);
   if (dateResult.status === "rejected" && surpriseResult.status === "rejected") {
     throw dateResult.reason;
@@ -165,20 +172,21 @@ async function fetchStockAnalysisEarnings(symbol: string): Promise<EarningsField
 
 /**
  * Nasdaq first (next date, timing, confirmation, last report), Stock Analysis as fallback.
- * Returns "failed" when every source errored, so callers can label the outage.
+ * Returns "failed" when Nasdaq errored and no fallback produced dates: Stock Analysis
+ * often answers with an empty list, which must not turn a Nasdaq outage into "no date".
  */
 async function fetchSymbolEarnings(symbol: string): Promise<EarningsFields | null | "failed"> {
-  let failures = 0;
-  for (const source of [fetchNasdaqEarnings, fetchStockAnalysisEarnings]) {
+  let primaryFailed = false;
+  for (const [index, source] of [fetchNasdaqEarnings, fetchStockAnalysisEarnings].entries()) {
     try {
       const dates = await source(symbol);
       if (dates) return dates;
     } catch (error) {
-      failures += 1;
+      if (index === 0) primaryFailed = true;
       console.warn(`earnings: ${source.name} failed for ${symbol}`, error);
     }
   }
-  return failures === 2 ? "failed" : null;
+  return primaryFailed ? "failed" : null;
 }
 
 /** Previous + next report dates for tickers with an earningsSymbol. */

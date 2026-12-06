@@ -8,7 +8,7 @@ Every day at **09:00 UTC** (Hobby timing may land anytime in the 09:00–09:59 w
 
 1. Pulls the last 24 hours of Google News headlines for **TSLA, MU, META, BTC, AVGO, CRCL, SPCX, MSFT**
 2. Checks for speeches/announcements by **Andrej Karpathy, Jensen Huang, Alex Karp, Sam Altman, Elon Musk, Donald Trump** — the model rates each remark's market impact (high / medium / low / none) and only high or medium remarks are included, so feuds, crime, sports, and general politics are dropped. Musk/Trump use their own last-24h posts (X / Truth Social) and can include **two** items each
-3. Pulls previous + next earnings report dates (with before-open / after-close timing and confirmed vs estimated) for public tickers on the watchlist from Nasdaq, falling back to Stock Analysis. Tickers whose sources all fail are labeled unavailable on the page rather than hidden
+3. Pulls previous + next earnings report dates (with before-open / after-close timing and confirmed vs estimated) for public tickers on the watchlist from Nasdaq, falling back to Stock Analysis. Tickers where Nasdaq fails and the fallback has no dates are labeled unavailable on the page rather than hidden
 4. Pulls **Fear & greed** meters (CNN equities, Crypto Alternative.me, VIX) plus a per-ticker greed proxy (52-week range + RSI)
 5. Pulls **open-market Form 4 buys and sells** from [OpenInsider](http://openinsider.com/) filed in the last 24 hours (officer-weighted, watchlist hits, clustered buys), filtered to the S&P 500 and $10B+ large caps
 6. Pulls **superinvestor 13F activity** from [Dataroma](https://www.dataroma.com/m/home.php) (clustered buys, notable adds, recent Form 4) and writes a short whale briefing

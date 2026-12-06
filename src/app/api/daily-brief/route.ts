@@ -7,7 +7,8 @@ import {
   toMarketsBrief,
 } from "@/lib/markets-brief";
 import { collectResearch } from "@/lib/research";
-import { collectUsageReport } from "@/lib/usage";
+import { USAGE_WATCH_THRESHOLD } from "@/lib/config";
+import { collectUsageReport, type UsageReport } from "@/lib/usage";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -36,7 +37,11 @@ export async function GET(request: Request) {
   try {
     // Fail before fetching data or spending AI credits when delivery is unconfigured.
     getEmailConfiguration();
-    const previous = await loadPreviousBrief();
+    // Day-over-day context is optional; a storage fault must not stop delivery.
+    const previous = await loadPreviousBrief().catch((error) => {
+      console.warn("daily-brief: previous-brief load failed", error);
+      return null;
+    });
     const research = await collectResearch(24);
     const brief = await generateDailyBrief(research, previous);
     // Hosted markets page payload — same best-effort rules as previous-brief.
@@ -44,7 +49,11 @@ export async function GET(request: Request) {
       console.warn("daily-brief: markets-brief save failed", error);
     });
     // Collect after the brief so AI Gateway balance includes today's spend.
-    const usage = await collectUsageReport();
+    // Each provider already fails independently; this only guards an unexpected throw.
+    const usage = await collectUsageReport().catch((error): UsageReport => {
+      console.warn("daily-brief: usage collection failed", error);
+      return { collectedAt: new Date().toISOString(), thresholdPercent: USAGE_WATCH_THRESHOLD, metrics: [], watch: [] };
+    });
     const deliveries = await sendDailyEmails(brief, usage);
     const ok = Boolean(deliveries.brief.id && deliveries.operations.id);
 
