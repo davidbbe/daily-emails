@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { outlineChartText } from "@/lib/chart-font";
 
 export const COST_CHART_WIDTH = 680;
 export const COST_CHART_HEIGHT = 260;
@@ -64,6 +65,9 @@ export function buildCostLineChartSvg(points: CostChartPoint[], from: number, to
 }
 
 export async function costChartAttachment(svg: string, id: string): Promise<InlineChartAttachment> {
-  const png = await sharp(Buffer.from(svg), { density: 144 }).png().toBuffer();
+  // Serverless runtimes may have no system fonts. Bake bundled glyph outlines into
+  // the SVG before Sharp rasterizes it, including dates, currency and empty states.
+  const outlined = await outlineChartText(svg);
+  const png = await sharp(Buffer.from(outlined), { density: 144 }).png().toBuffer();
   return { filename: `${id}.png`, content: png.toString("base64"), content_type: "image/png", content_id: id };
 }

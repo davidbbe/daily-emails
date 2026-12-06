@@ -1,7 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // Use the same CommonJS entry point as offline previews and tests.
+  serverExternalPackages: ["opentype.js"],
+  outputFileTracingIncludes: {
+    "/api/daily-brief": ["./src/assets/fonts/Geist-Regular.ttf"],
+  },
 };
 
 export default nextConfig;

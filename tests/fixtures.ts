@@ -1,4 +1,13 @@
 import type { DailyBrief } from "@/lib/brief";
+
+/** Keep offline tests off Blob and Neon even when those credentials are in the shell. */
+export function hideDurableStores() {
+  for (const key of Object.keys(process.env)) {
+    if (/^(DATABASE_URL|POSTGRES_|PGHOST|PGUSER|PGPASSWORD|PGDATABASE|NEON_|BLOB_)/.test(key)) {
+      delete process.env[key];
+    }
+  }
+}
 import type { ResearchBundle } from "@/lib/research";
 import { emptyInsiderBrief } from "@/lib/openinsider";
 import { emptyWhaleResearch } from "@/lib/whales";
@@ -44,7 +53,7 @@ export function operationsFixture(): OperationsReport {
         ],
       },
       metrics: [
-        { id: "ai-gateway", label: "AI Gateway month-to-date spend", used: 2, limit: 5, unit: "USD", percent: 40, available: true, limitBasis: "budget", source: "live", detail: "Oct 1–3 UTC · measured account spend · $3.00 credit balance · $5 configured budget; not a provider cap" },
+        { id: "ai-gateway", label: "AI Gateway rolling 30-day spend", used: 2, limit: 5, unit: "USD", percent: 40, available: true, limitBasis: "budget", source: "live", detail: "3 Sept 2026, 09:00 UTC–3 Oct 2026, 09:00 UTC · rolling last 30 days · Gateway account total · $3.00 credit balance · $5 configured 30-day budget; not a provider cap" },
         { id: "fast-data-transfer", label: "Fast Data Transfer", used: 12_000_000_000, limit: 100_000_000_000, unit: "bytes", percent: 12, available: true, source: "live", detail: "3 Sept 2026, 09:00 UTC–3 Oct 2026, 09:00 UTC · rolling last 30 days, including today · all projects in team · Hobby included allowance" },
         { id: "edge-requests", label: "CDN Requests", used: 439262, limit: 1000000, unit: "requests", percent: 43.9, available: true, source: "live", limitBasis: "provider", detail: "3 Sept 2026, 09:00 UTC–3 Oct 2026, 09:00 UTC · rolling last 30 days, including today · all projects in team · Hobby included allowance" },
         { id: "function-invocations", label: "Function invocations", used: 76772, limit: 1000000, unit: "invocations", percent: 7.7, available: true, source: "live", limitBasis: "provider", detail: "3 Sept 2026, 09:00 UTC–3 Oct 2026, 09:00 UTC · rolling last 30 days, including today · all projects in team · Hobby included allowance" },

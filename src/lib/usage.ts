@@ -1,12 +1,10 @@
-import { get, put } from "@vercel/blob";
 import { readFileSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { createGateway } from "ai";
 import { z } from "zod";
 import {
-  AI_GATEWAY_MONTHLY_BUDGET_USD,
+  AI_GATEWAY_30_DAY_BUDGET_USD,
   BLOB_HOBBY_ADVANCED_OPS,
   BLOB_HOBBY_DATA_TRANSFER_BYTES,
   BLOB_HOBBY_SIMPLE_OPS,
@@ -15,8 +13,8 @@ import {
   HOBBY_FAST_DATA_TRANSFER_BYTES,
   HOBBY_FUNCTION_INVOCATIONS,
   USAGE_WATCH_THRESHOLD,
-  getBlobAccess,
 } from "@/lib/config";
+import { loadStoredDocument, saveStoredDocument } from "@/lib/document-store";
 import { formatHumanDate, formatHumanDatesInText } from "@/lib/dates";
 import { collectRapidApiUsage, rapidApiDailyMetric, type RapidApiUsageReport } from "@/lib/rapidapi-usage";
 
@@ -79,7 +77,7 @@ function envNumber(name: string, fallback: number) {
 }
 
 function gatewayBudgetUsd() {
-  return envNumber("AI_GATEWAY_MONTHLY_BUDGET", AI_GATEWAY_MONTHLY_BUDGET_USD);
+  return envNumber("AI_GATEWAY_30_DAY_BUDGET", envNumber("AI_GATEWAY_MONTHLY_BUDGET", AI_GATEWAY_30_DAY_BUDGET_USD));
 }
 
 function roundPercent(used: number, limit: number | null) {
@@ -140,40 +138,53 @@ export async function collectAiGateway(now = new Date()): Promise<UsageMetric> {
         ]),
       }),
     });
-    const startDate = `${now.toISOString().slice(0, 7)}-01`;
-    const endDate = now.toISOString().slice(0, 10);
+    // The dashboard's minimum bucket is 10 seconds. Preserve a full 30-day
+    // duration, ending at the latest supported boundary rather than rounding days.
+    const window = usageWindow(new Date(Math.floor(now.getTime() / 10_000) * 10_000));
     const [credits, spend] = await Promise.allSettled([
       gateway.getCredits(),
-      gateway.getSpendReport({ startDate, endDate, groupBy: "day" }),
+      fetchGatewayRollingSpend(window),
     ]);
-    const balance = credits.status === "fulfilled" ? Number(credits.value.balance) : NaN;
-    const totalUsed = credits.status === "fulfilled" ? Number(credits.value.totalUsed) : NaN;
-    const creditsNote = Number.isFinite(balance) && Number.isFinite(totalUsed)
+    const balance = credits.status === "fulfilled" && credits.value.balance.trim() ? Number(credits.value.balance) : NaN;
+    const totalUsed = credits.status === "fulfilled" && credits.value.totalUsed.trim() ? Number(credits.value.totalUsed) : NaN;
+    const validCredits = Number.isFinite(balance) && Number.isFinite(totalUsed) && totalUsed >= 0;
+    const creditsNote = validCredits
       ? `${formatUsd(balance)} credit balance · ${formatUsd(totalUsed)} lifetime spend`
       : "Credit balance unavailable";
     if (spend.status === "rejected") {
-      const reason = spend.reason instanceof Error ? spend.reason.message : "Spend report unavailable";
+      const reason = spend.reason instanceof Error ? spend.reason.message : "Vercel metrics unavailable";
+      const spendNote = `Rolling 30-day spend unavailable: ${reason}`;
+      if (validCredits) {
+        // /credits is available without Custom Reporting. Its lifetime counter
+        // is useful usage data, but must never be compared with a 30-day budget.
+        return metric({
+          id: "ai-gateway",
+          label: "AI Gateway lifetime spend",
+          used: totalUsed,
+          limit: null,
+          unit: "USD",
+          detail: `Gateway account total · observed ${formatHumanDate(now.toISOString(), { withTime: true })} · ${formatUsd(balance)} credit balance · ${spendNote}`,
+          limitBasis: "snapshot",
+          source: "live",
+          available: true,
+        });
+      }
       return unavailable(
         "ai-gateway",
-        "AI Gateway month-to-date spend",
+        "AI Gateway rolling 30-day spend",
         budget,
         "USD",
-        `${creditsNote} · Monthly spend unavailable: ${reason} Credit balance is not a monthly spend measurement.`,
+        `${creditsNote} · ${spendNote}`,
       );
-    }
-
-    const usedTowardBudget = spend.value.results.reduce((sum, row) => sum + row.totalCost, 0);
-    if (!Number.isFinite(usedTowardBudget) || usedTowardBudget < 0) {
-      throw new Error("Invalid Gateway spend report");
     }
 
     return metric({
       id: "ai-gateway",
-      label: "AI Gateway month-to-date spend",
-      used: usedTowardBudget,
+      label: "AI Gateway rolling 30-day spend",
+      used: spend.value,
       limit: budget,
       unit: "USD",
-      detail: `${startDate}–${endDate} UTC · Gateway account total · ${creditsNote} · ${formatUsd(budget)} configured monthly budget; not a provider cap`,
+      detail: `${formatHumanDate(window.from, { withTime: true })}–${formatHumanDate(window.to, { withTime: true })} · rolling last 30 days · Gateway account total · Vercel Observability metrics; recent usage is provisional · ${creditsNote} · ${formatUsd(budget)} configured 30-day budget; not a provider cap`,
       limitBasis: "budget",
       source: "live",
       available: true,
@@ -190,13 +201,6 @@ export async function collectAiGateway(now = new Date()): Promise<UsageMetric> {
       message,
     );
   }
-}
-
-function canUseBlob() {
-  return Boolean(
-    process.env.BLOB_READ_WRITE_TOKEN?.trim() ||
-      process.env.BLOB_STORE_ID?.trim(),
-  );
 }
 
 const blobStoreSchema = z.object({
@@ -275,18 +279,6 @@ const RESEND_BLOB_PATHNAME = "daily-emails/resend-usage.json";
 /** Pre-rename path — read fallback until the next successful save. */
 const LEGACY_RESEND_BLOB_PATHNAME = "agent-dave/resend-usage.json";
 
-function isVercelRuntime() {
-  return Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-}
-
-function blobToken() {
-  return process.env.BLOB_READ_WRITE_TOKEN?.trim() || undefined;
-}
-
-async function streamToText(stream: ReadableStream<Uint8Array>) {
-  return new Response(stream).text();
-}
-
 function buildResendMetrics(
   cache: ResendQuotaCache,
   source: "live" | "cached",
@@ -329,81 +321,24 @@ function parseResendCache(text: string): ResendQuotaCache | null {
   }
 }
 
-async function getBlobText(pathname: string): Promise<string | null> {
-  const token = blobToken();
-  const result = await get(pathname, {
-    access: getBlobAccess(),
-    abortSignal: AbortSignal.timeout(10_000),
-    useCache: false,
-    ...(token ? { token } : {}),
-  });
-  if (!result || result.statusCode !== 200 || !result.stream) return null;
-  return streamToText(result.stream);
-}
-
-async function loadResendCacheFromBlob(): Promise<ResendQuotaCache | null> {
-  if (!canUseBlob()) return null;
-  try {
-    const text =
-      (await getBlobText(RESEND_BLOB_PATHNAME)) ??
-      (await getBlobText(LEGACY_RESEND_BLOB_PATHNAME));
-    if (!text) return null;
-    return parseResendCache(text);
-  } catch (error) {
-    console.warn("usage: Resend Blob cache load failed", error);
-    return null;
-  }
-}
-
-async function loadResendCacheFromLocal(): Promise<ResendQuotaCache | null> {
-  try {
-    return parseResendCache(await readFile(RESEND_CACHE_PATH, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
 async function loadCachedResendQuota(now?: Date): Promise<UsageMetric[] | null> {
-  const cached =
-    (await loadResendCacheFromBlob()) ??
-    (isVercelRuntime() ? null : await loadResendCacheFromLocal());
+  const text = await loadStoredDocument({
+    blobPathnames: [RESEND_BLOB_PATHNAME, LEGACY_RESEND_BLOB_PATHNAME],
+    localPath: RESEND_CACHE_PATH,
+    probeBlob: true,
+  });
+  const cached = text ? parseResendCache(text) : null;
   if (!cached) return null;
   return buildResendMetrics(cached, "cached", now ?? new Date());
 }
 
 async function saveResendCache(payload: ResendQuotaCache) {
-  const body = JSON.stringify(payload, null, 2);
-
-  if (canUseBlob()) {
-    try {
-      const token = blobToken();
-      await put(RESEND_BLOB_PATHNAME, body, {
-        access: getBlobAccess(),
-        abortSignal: AbortSignal.timeout(10_000),
-        contentType: "application/json",
-        allowOverwrite: true,
-        addRandomSuffix: false,
-        cacheControlMaxAge: 60,
-        ...(token ? { token } : {}),
-      });
-      if (isVercelRuntime()) return;
-    } catch (error) {
-      console.warn("usage: Resend Blob cache save failed", error);
-      if (isVercelRuntime()) return;
-    }
-  } else if (isVercelRuntime()) {
-    console.warn(
-      "usage: Blob not configured; Resend usage fallback cannot persist across cron runs",
-    );
-    return;
-  }
-
-  try {
-    await mkdir(path.dirname(RESEND_CACHE_PATH), { recursive: true });
-    await writeFile(RESEND_CACHE_PATH, body, "utf8");
-  } catch (error) {
-    console.warn("usage: failed to cache Resend quotas locally", error);
-  }
+  await saveStoredDocument({
+    blobPathname: RESEND_BLOB_PATHNAME,
+    localPath: RESEND_CACHE_PATH,
+    body: JSON.stringify(payload, null, 2),
+    local: "mirror",
+  });
 }
 
 /** Read-only account usage requires a full-access key; sending can keep its own key. */
@@ -482,10 +417,10 @@ function usageWindow(now = new Date()) {
   };
 }
 
-async function vercelApiGetJson(apiPath: string, body?: Record<string, unknown>): Promise<unknown> {
+async function vercelApiGetJson(apiPath: string, body?: Record<string, unknown>, origin: "https://api.vercel.com" | "https://vercel.com" = "https://api.vercel.com"): Promise<unknown> {
   const token = process.env.VERCEL_TOKEN?.trim();
   if (token) {
-    const response = await fetch(`https://api.vercel.com${apiPath}`, {
+    const response = await fetch(`${origin}${apiPath}`, {
       method: body ? "POST" : "GET",
       headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
@@ -511,7 +446,7 @@ async function vercelApiGetJson(apiPath: string, body?: Record<string, unknown>)
   return await new Promise((resolve, reject) => {
     const child = spawn(
       "vercel",
-      ["api", apiPath, "--raw", ...(body ? ["--method", "POST", "--input", "-"] : [])],
+      [...(origin === "https://vercel.com" ? ["--api", origin] : []), "api", apiPath, "--raw", ...(body ? ["--method", "POST", "--input", "-"] : [])],
       { stdio: [body ? "pipe" : "ignore", "pipe", "pipe"], timeout: 10_000 },
     );
     child.stdin?.on("error", reject);
@@ -547,6 +482,44 @@ async function vercelApiGetJson(apiPath: string, body?: Record<string, unknown>)
       }
     });
   });
+}
+
+const gatewayRollingSpendSchema = z.object({
+  summary: z.array(z.object({ totalCost: z.number().finite().nonnegative() }).strict()).length(1),
+  query: z.object({
+    scope: z.object({ type: z.literal("owner"), ownerId: z.string(), projectIds: z.never().optional() }),
+    reason: z.literal("ai_gateway_chart"), event: z.literal("aiGatewayRequest"),
+    rollups: z.object({ totalCost: z.object({ aggregation: z.literal("sum"), measure: z.literal("cost") }) }).strict(),
+    groupBy: z.array(z.unknown()).length(0), summaryOnly: z.literal(true),
+    granularity: z.object({ seconds: z.literal(10) }).strict(),
+    startTime: z.iso.datetime(), endTime: z.iso.datetime(),
+    filter: z.never().optional(),
+  }),
+  error: z.never().optional(),
+  partial: z.literal(false).optional(), truncated: z.literal(false).optional(),
+  meta: z.object({
+    partial: z.literal(false).optional(),
+    truncated: z.literal(false).optional(),
+    errors: z.array(z.unknown()).length(0).optional(),
+  }).optional(),
+});
+
+/** Dashboard summary query preserves intraday boundaries, unlike daily chart buckets. */
+async function fetchGatewayRollingSpend(window: ReturnType<typeof usageWindow>): Promise<number> {
+  const teamId = resolveTeamId();
+  if (!teamId) throw new Error("Set VERCEL_TEAM_ID to read Gateway rolling metrics");
+  const response = await vercelApiGetJson(`/api/observability/metrics?ownerId=${encodeURIComponent(teamId)}`, {
+    scope: { type: "owner", ownerId: teamId }, reason: "ai_gateway_chart", event: "aiGatewayRequest",
+    rollups: { totalCost: { measure: "cost", aggregation: "sum" } }, groupBy: [], summaryOnly: true,
+    granularity: { seconds: 10 }, startTime: window.from, endTime: window.to,
+  }, "https://vercel.com");
+  const parsed = gatewayRollingSpendSchema.safeParse(response);
+  if (!parsed.success) throw new Error("Invalid or incomplete Gateway rolling metrics");
+  const { query, summary } = parsed.data;
+  if (query.scope.ownerId !== teamId || query.startTime !== window.from || query.endTime !== window.to) {
+    throw new Error("Gateway metrics returned a different reporting window or scope");
+  }
+  return summary[0].totalCost;
 }
 
 const usageMeterSchema = z.object({
@@ -681,52 +654,36 @@ export function parsePlatformUsageCache(text: string, teamId: string, now = new 
 }
 
 async function loadPlatformUsageCache(teamId: string, now: Date): Promise<UsageMetric[] | null> {
-  if (!canUseBlob()) return null;
-  try {
-    const text =
-      (await getBlobText(PLATFORM_BLOB_PATHNAME)) ??
-      (await getBlobText(LEGACY_PLATFORM_BLOB_PATHNAME));
-    if (!text) return null;
-    return parsePlatformUsageCache(text, teamId, now);
-  } catch (error) {
-    console.warn("usage: platform Blob cache load failed", error);
-    return null;
-  }
+  const text = await loadStoredDocument({
+    blobPathnames: [PLATFORM_BLOB_PATHNAME, LEGACY_PLATFORM_BLOB_PATHNAME],
+    probeBlob: true,
+  });
+  return text ? parsePlatformUsageCache(text, teamId, now) : null;
 }
 
 async function savePlatformUsageCache(metrics: UsageMetric[], teamId: string, window: ReturnType<typeof usageWindow>, now: Date) {
-  if (!canUseBlob()) return;
-  try {
-    const token = blobToken();
-    const payload: PlatformUsageCache = {
-      version: PLATFORM_CACHE_VERSION,
-      updatedAt: now.toISOString(),
-      teamId,
-      from: window.from,
-      to: window.to,
-      metrics: metrics.map((m) => ({
-        id: m.id,
-        label: m.label,
-        used: m.used,
-        limit: m.limit,
-        unit: m.unit,
-        detail: m.detail,
-        available: m.available,
-        limitBasis: m.limitBasis,
-      })),
-    };
-    await put(PLATFORM_BLOB_PATHNAME, JSON.stringify(payload, null, 2), {
-      access: getBlobAccess(),
-      abortSignal: AbortSignal.timeout(10_000),
-      contentType: "application/json",
-      allowOverwrite: true,
-      addRandomSuffix: false,
-      cacheControlMaxAge: 60,
-      ...(token ? { token } : {}),
-    });
-  } catch (error) {
-    console.warn("usage: platform Blob cache save failed", error);
-  }
+  const payload: PlatformUsageCache = {
+    version: PLATFORM_CACHE_VERSION,
+    updatedAt: now.toISOString(),
+    teamId,
+    from: window.from,
+    to: window.to,
+    metrics: metrics.map((m) => ({
+      id: m.id,
+      label: m.label,
+      used: m.used,
+      limit: m.limit,
+      unit: m.unit,
+      detail: m.detail,
+      available: m.available,
+      limitBasis: m.limitBasis,
+    })),
+  };
+  await saveStoredDocument({
+    blobPathname: PLATFORM_BLOB_PATHNAME,
+    body: JSON.stringify(payload, null, 2),
+    local: "never",
+  });
 }
 
 /** Each meter fails independently, preserving available readings and dated fallbacks. */

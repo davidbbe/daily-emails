@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { renderToStaticMarkup } from "react-dom/server";
-import { briefFixture } from "./fixtures";
+import { briefFixture, hideDurableStores } from "./fixtures";
 
 test("markets page renders a saved brief without provider requests or storage writes", async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "daily-emails-page-"));
@@ -13,7 +13,8 @@ test("markets page renders a saved brief without provider requests or storage wr
   t.after(async () => { process.chdir(oldDirectory); process.env = oldEnv; await rm(directory, { recursive: true, force: true }); });
   process.chdir(directory);
   Object.assign(process.env, { NODE_ENV: "development" });
-  for (const key of ["VERCEL", "AWS_LAMBDA_FUNCTION_NAME", "BLOB_READ_WRITE_TOKEN", "BLOB_STORE_ID", "MARKETS_PAGE_SECRET"]) delete process.env[key];
+  for (const key of ["VERCEL", "AWS_LAMBDA_FUNCTION_NAME", "MARKETS_PAGE_SECRET"]) delete process.env[key];
+  hideDurableStores();
   const brief = briefFixture();
   const payload = JSON.stringify({ generatedAt: brief.generatedAt, sentiment: brief.sentiment, tickers: [], earningsCalendar: [], valuation: [], insiders: brief.insiders, whales: brief.whales });
   await mkdir(path.join(directory, ".data"));

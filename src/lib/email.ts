@@ -239,42 +239,25 @@ function redditWindowLabel(window: RedditWindow) {
   return "Hot";
 }
 
-function siteOrigin() {
-  const explicit = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-  if (explicit) return explicit.replace(/\/$/, "");
-  const production = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
-  if (production) return `https://${production.replace(/^https?:\/\//, "")}`;
-  const deployment = process.env.VERCEL_URL?.trim();
-  if (deployment) return `https://${deployment.replace(/^https?:\/\//, "")}`;
-  return undefined;
-}
-
 const REDDIT_POSTS_PER_ROW = 3;
-/** Intrinsic square size hint; CSS `width:100%` scales thumbs to fill each grid cell. */
+/** Intrinsic size hint; CSS `width:100%` scales thumbs to fill each grid cell. */
 const REDDIT_THUMB_ATTR_SIZE = 200;
 const REDDIT_CELL_PAD = 3;
 
-/** Crossed-out picture icon when a post has no thumbnail. */
-function redditNoImageThumbHtml() {
-  const size = REDDIT_THUMB_ATTR_SIZE;
-  const origin = siteOrigin();
-  if (origin) {
-    return `<img src="${escapeHtml(`${origin}/reddit-no-image.svg`)}" width="${size}" height="${size}" alt="No image" style="display:block;width:100%;height:auto;aspect-ratio:1/1;object-fit:cover;border-radius:8px;border:1px solid #e2e8f0;background:#f1f5f9;" />`;
-  }
-
-  // Fallback when no public origin is available (local sends).
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;border-radius:8px;border:1px solid #e2e8f0;background:#f1f5f9;"><tr><td align="center" valign="middle" style="padding:32% 0;font-size:22px;line-height:22px;color:#64748b;font-family:${FONT};" title="No image">∅</td></tr></table>`;
+function renderRedditTextCard(post: RedditSubFeed["posts"][number]) {
+  return `<a href="${escapeHtml(post.permalink)}" style="display:block;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px;font-size:13px;line-height:18px;font-weight:600;color:#0f172a;text-decoration:none;overflow-wrap:break-word;">${escapeHtml(post.title)}</a>`;
 }
 
 function renderRedditPostCell(post: RedditSubFeed["posts"][number]) {
-  const thumb = post.thumbnail
-    ? `<img src="${escapeHtml(post.thumbnail)}" width="${REDDIT_THUMB_ATTR_SIZE}" height="${REDDIT_THUMB_ATTR_SIZE}" alt="" style="display:block;width:100%;height:auto;aspect-ratio:1/1;object-fit:cover;border-radius:8px;border:1px solid #e2e8f0;" />`
-    : redditNoImageThumbHtml();
+  if (!post.thumbnail) {
+    return `<td width="33.33%" style="width:33.33%;padding:${REDDIT_CELL_PAD}px;vertical-align:top;">${renderRedditTextCard(post)}</td>`;
+  }
 
+  const thumb = `<img src="${escapeHtml(post.thumbnail)}" width="${REDDIT_THUMB_ATTR_SIZE}" height="${REDDIT_THUMB_ATTR_SIZE}" alt="" style="display:block;width:100%;max-width:100%;height:auto;border:1px solid #e2e8f0;border-radius:8px;outline:none;text-decoration:none;" />`;
   return `<td width="33.33%" style="width:33.33%;padding:${REDDIT_CELL_PAD}px;vertical-align:top;">
       <a href="${escapeHtml(post.permalink)}" style="text-decoration:none;">${thumb}</a>
-      <div style="padding:4px 0 1px 0;">
-        <a href="${escapeHtml(post.permalink)}" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:2.6em;font-size:10px;line-height:1.3;font-weight:600;color:#0f172a;text-decoration:none;">${escapeHtml(post.title)}</a>
+      <div style="padding:6px 2px 2px 2px;">
+        <a href="${escapeHtml(post.permalink)}" style="display:block;font-size:12px;line-height:16px;font-weight:600;color:#0f172a;text-decoration:none;overflow-wrap:break-word;">${escapeHtml(post.title)}</a>
       </div>
     </td>`;
 }
@@ -282,6 +265,12 @@ function renderRedditPostCell(post: RedditSubFeed["posts"][number]) {
 function renderRedditPostGrid(posts: RedditSubFeed["posts"]) {
   if (posts.length === 0) {
     return `<tr><td style="padding:8px 0;font-size:12px;color:#94a3b8;font-style:italic;">No posts available.</td></tr>`;
+  }
+
+  if (posts.every((post) => !post.thumbnail)) {
+    return posts
+      .map((post) => `<tr><td style="padding:3px 4px;">${renderRedditTextCard(post)}</td></tr>`)
+      .join("");
   }
 
   const rows: string[] = [];
@@ -827,6 +816,9 @@ function renderGcpBillingSectionInner(report: GcpBillingReport, chartSource?: st
 
 function usageWatchSummary(usage: UsageReport) {
   if (usage.metrics.length === 0) return "Usage readings are unavailable.";
+  if (usage.metrics.some(m => m.id === "ai-gateway" && m.limitBasis === "snapshot")) {
+    return `No available quota or budget readings are at or above ${usage.thresholdPercent}%. AI Gateway rolling 30-day budget usage is unavailable${usage.metrics.some(m => m.limitBasis === "unknown") ? "; some caps are unverified" : ""}${usage.metrics.some(m => !m.available) ? "; some other readings are also unavailable" : ""}.`;
+  }
   if (usage.metrics.some((m) => m.limitBasis === "unknown")) {
     return `No verified quota or budget readings are at or above ${usage.thresholdPercent}%. Some caps are unverified${usage.metrics.some(m => !m.available) ? " and some readings are unavailable" : ""}.`;
   }
@@ -837,7 +829,7 @@ function usageWatchSummary(usage: UsageReport) {
 
 function renderUsageWatch(usage: UsageReport) {
   if (usage.watch.length === 0) {
-    const incomplete = usage.metrics.length === 0 || usage.metrics.some((m) => !m.available || m.limitBasis === "unknown");
+    const incomplete = usage.metrics.length === 0 || usage.metrics.some((m) => !m.available || m.limitBasis === "unknown" || m.id === "ai-gateway" && m.limitBasis === "snapshot");
     const color = incomplete ? "#92400e" : "#047857";
     const background = incomplete ? "#fffbeb" : "#ecfdf5";
     const border = incomplete ? "#fde68a" : "#a7f3d0";
@@ -968,27 +960,26 @@ function renderUsageTable(opts: {
 }
 
 function renderPlatformUsageTable(metrics: UsageMetric[], logoHtml: string) {
-  const live = metrics.filter(m => m.available && m.source !== "cached");
+  const live = metrics.filter(m => m.id !== "ai-gateway" && m.available && m.source !== "cached");
   const parts = (m: UsageMetric) => formatHumanDatesInText(m.detail).split(/ · |; /);
-  const range = (m: UsageMetric) => parts(m).find(p => /^\d.*UTC.*[–—].*UTC$/.test(p));
-  const ranges = new Set(live.map(range).filter(Boolean));
-  const sharedRange = ranges.size === 1 ? [...ranges][0] : undefined;
   const hobby = live.some(m => parts(m).includes("Hobby included allowance"));
   const notes = [
-    hobby ? "Limits shown are Hobby allowances." : "",
+    hobby ? "Hosting limits are Hobby allowances." : "",
     metrics.some(m => m.id === "fast-data-transfer") ? "Fast transfer: CDN only." : "",
     metrics.some(m => m.id === "blob-team-storage") ? "Storage: rolling team average; dashboard Latest may differ." : "",
   ].filter(Boolean).join(" ");
   const rows = metrics.map(m => {
     const unknown = m.limitBasis === "unknown";
-    const status = !m.available ? "Unavailable" : unknown ? "Cap unverified" : m.limit == null ? "No cap" : `${m.percent}%`;
+    const snapshot = m.limitBasis === "snapshot";
+    const status = !m.available ? "Unavailable" : snapshot ? "Snapshot only" : unknown ? "Cap unverified" : m.limit == null ? "No cap" : `${m.percent}%${m.limitBasis === "budget" ? " of budget" : ""}`;
     const amount = (value: number, formatted: string) => m.unit === "bytes" || m.unit === "USD" ? formatted : formatCount(value);
     const used = amount(m.used, formatMetricUsed(m));
     const limit = m.limit == null ? "" : amount(m.limit, formatMetricLimit(m));
-    const value = !m.available ? "—" : unknown || m.limit == null ? used : `${used} / ${limit}`;
-    // Keep full dated cache/error context; only trim known boilerplate from live readings.
-    const detail = !m.available || m.source === "cached" ? formatHumanDatesInText(m.detail) : parts(m).filter(p =>
-      p !== sharedRange &&
+    const value = !m.available ? "—" : unknown || snapshot || m.limit == null ? used : `${used} / ${limit}`;
+    // Gateway uses only the metric row; full diagnostics remain in plain text.
+    // Keep dated cache/error context for the other platform meters.
+    const detail = m.id === "ai-gateway" ? "" : !m.available || m.source === "cached" || snapshot ? formatHumanDatesInText(m.detail) : parts(m).filter(p =>
+      !/^\d.*UTC.*[–—].*UTC$/.test(p) &&
       !/^rolling last 30 days|^all (projects|stores|team stores)|^queried /i.test(p) &&
       p !== "Hobby included allowance" &&
       !/^(CDN transfer only|origin transfer not included|provider average over this rolling window|dashboard Latest value may differ)$/.test(p)
@@ -996,7 +987,7 @@ function renderPlatformUsageTable(metrics: UsageMetric[], logoHtml: string) {
     return `<tr>
       <td style="padding:8px 6px 8px 0;border-bottom:1px solid #f1f5f9;font-size:12px;line-height:17px;font-weight:600;color:#0f172a;vertical-align:top;">${escapeHtml(m.label)}${m.source === "cached" ? ' <span style="font-size:10px;color:#92400e;">CACHED</span>' : ""}</td>
       <td style="padding:8px 6px;border-bottom:1px solid #f1f5f9;text-align:right;font-size:12px;line-height:17px;color:#334155;vertical-align:top;">${escapeHtml(value)}</td>
-      <td style="padding:8px 0 8px 6px;border-bottom:1px solid #f1f5f9;text-align:right;font-size:12px;line-height:17px;font-weight:700;color:${unknown ? "#64748b" : percentColor(m.percent, m.available)};vertical-align:top;">${escapeHtml(status)}</td>
+      <td style="padding:8px 0 8px 6px;border-bottom:1px solid #f1f5f9;text-align:right;font-size:12px;line-height:17px;font-weight:700;color:${unknown || snapshot ? "#64748b" : percentColor(m.percent, m.available)};vertical-align:top;">${escapeHtml(status)}</td>
     </tr>${detail ? `<tr><td colspan="3" style="padding:0 0 8px;font-size:11px;line-height:15px;color:#64748b;">${escapeHtml(detail)}</td></tr>` : ""}`;
   }).join("");
   const heading = `<tr>
@@ -1006,7 +997,7 @@ function renderPlatformUsageTable(metrics: UsageMetric[], logoHtml: string) {
   </tr>`;
   return renderUsageTable({
     headerHtml: `${renderUsageBrandHeader({logoHtml, title: "Vercel platform"})}
-      <div style="margin-top:5px;font-size:11px;line-height:16px;color:#64748b;">Rolling 30 days, including today · All projects &amp; stores${sharedRange ? `<br />Live readings: ${escapeHtml(sharedRange)}` : ""}</div>`,
+      <div style="margin-top:5px;font-size:11px;line-height:16px;color:#64748b;">Vercel usage: rolling 30-day window.</div>`,
     metrics,
     rowsHtml: `${heading}${rows}${notes ? `<tr><td colspan="3" style="padding:8px 0 2px;font-size:10px;line-height:15px;color:#64748b;">${escapeHtml(notes)}</td></tr>` : ""}`,
   });
@@ -1059,17 +1050,11 @@ function blobStorageContent(report: BlobStorageReport, metrics: UsageMetric[]) {
 
 function renderUsageReport(usage: UsageReport) {
   const { vercel, resend } = splitUsageMetrics(usage.metrics);
-  const gateway = vercel.filter(m => m.id === "ai-gateway");
-  const platform = vercel.filter(m => m.id !== "ai-gateway" && m.id !== "blob-storage");
   const vercelLogo = `<img src="https://assets.vercel.com/image/upload/q_auto/front/assets/design/vercel-triangle-black.png" width="16" height="14" alt="" style="display:block;border:0;outline:none;text-decoration:none;width:16px;height:14px;" />`;
   const resendLogo = `<img src="https://cdn.resend.com/brand/resend-wordmark-black.png" width="78" height="18" alt="Resend" style="display:block;border:0;outline:none;text-decoration:none;width:78px;height:18px;" />`;
 
   return `
-    ${renderUsageTable({
-      headerHtml: renderUsageBrandHeader({ logoHtml: vercelLogo, title: "AI Gateway", subtitle: "Account spend · Credit balance" }),
-      metrics: gateway,
-    })}
-    ${renderPlatformUsageTable(platform, vercelLogo)}
+    ${renderPlatformUsageTable(vercel, vercelLogo)}
     ${usage.blobStorage ? renderUsageTable({
       headerHtml: renderUsageBrandHeader({ logoHtml: vercelLogo, title: "Blob storage", subtitle: formatHumanDate(usage.blobStorage.observedAt, { withTime: true }) }),
       metrics: [],

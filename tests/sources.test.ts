@@ -6,7 +6,9 @@ import {
   rssNewsByTitle,
   selectTrendingItems,
 } from "@/lib/research";
+import { renderBriefHtml, renderBriefText } from "@/lib/email";
 import { redditPostsFromArchive } from "@/lib/reddit";
+import { briefFixture } from "./fixtures";
 
 function trend(query: string, volume: number, categoryId: number): TrendingNowItem {
   return {
@@ -82,4 +84,93 @@ test("archive posts keep the highest score from the last day and only image thum
     ],
   );
   assert.equal(posts[0].author, "ada");
+});
+
+test("gallery and video posts use a preview, and text posts stay title-only", () => {
+  const now = Date.UTC(2026, 10, 19, 12, 0, 0);
+  const hour = 60 * 60;
+  const posts = redditPostsFromArchive(
+    "pics",
+    [
+      {
+        id: "gal",
+        title: "Door",
+        score: 900,
+        created_utc: now / 1000 - hour,
+        url: "https://www.reddit.com/gallery/gal",
+        gallery_data: { items: [{ media_id: "abc" }] },
+        media_metadata: {
+          abc: {
+            status: "valid",
+            s: { u: "https://i.redd.it/abc.jpeg", x: 1400 },
+            p: [{ u: "https://preview.redd.it/abc.jpeg?width=640&amp;auto=webp", x: 640 }],
+          },
+        },
+      },
+      {
+        id: "vid",
+        title: "Hope you like it",
+        score: 20,
+        created_utc: now / 1000 - 2 * hour,
+        url: "https://v.redd.it/clip",
+        preview: {
+          images: [{
+            source: { url: "https://external-preview.redd.it/clip.png?format=pjpg", width: 832 },
+            resolutions: [{ url: "https://external-preview.redd.it/clip.png?width=320", width: 320 }],
+          }],
+        },
+      },
+      {
+        id: "text",
+        title: "What's your current AI tool stack",
+        score: 5,
+        created_utc: now / 1000 - 3 * hour,
+        url: "https://www.reddit.com/r/generativeAI/comments/text/tool_stack/",
+        thumbnail: "self",
+      },
+    ],
+    6,
+    now,
+  );
+  assert.deepEqual(
+    posts.map((post) => [post.title, post.thumbnail]),
+    [
+      ["Door", "https://preview.redd.it/abc.jpeg?width=640&auto=webp"],
+      ["Hope you like it", "https://external-preview.redd.it/clip.png?width=320"],
+      ["What's your current AI tool stack", undefined],
+    ],
+  );
+});
+
+test("reddit email keeps image previews and the full text of posts without one", () => {
+  const brief = briefFixture();
+  const title = "I turned an old washing machine door from our high-school into wall art";
+  const discussion = "Are there any ai video generator apps/sites that keep a full title";
+  brief.reddit = [
+    {
+      id: "pics",
+      label: "r/pics",
+      window: "day",
+      posts: [
+        {
+          title,
+          permalink: "https://www.reddit.com/r/pics/comments/door/",
+          thumbnail: "https://preview.redd.it/door.jpeg?width=640&auto=webp",
+        },
+      ],
+    },
+    {
+      id: "generativeAI",
+      label: "r/generativeAI",
+      window: "day",
+      posts: [{ title: discussion, permalink: "https://www.reddit.com/r/generativeAI/comments/ask/" }],
+    },
+  ];
+  const html = renderBriefHtml(brief);
+  assert.match(html, /preview\.redd\.it\/door\.jpeg\?width=640&amp;auto=webp/);
+  assert.equal(html.includes(title), true);
+  assert.equal(html.includes(discussion), true);
+  assert.equal(html.includes("reddit-no-image"), false);
+  assert.equal(html.includes("-webkit-line-clamp"), false);
+  assert.match(renderBriefText(brief), new RegExp(discussion.replaceAll("?", "\\?")));
 });

@@ -72,10 +72,62 @@ test("Reddit stops rate-limit waits at its collection deadline", async (t) => {
     return new Response("", { status: 429, headers: { "retry-after": "3600" } });
   });
   const started = Date.now();
-  const result = await collectRedditTops(30);
+  const result = await collectRedditTops(5_000);
   assert.ok(Date.now() - started < 1000);
-  assert.equal(calls, 1);
+  assert.equal(calls, 4);
   assert.equal(result.length, 4);
+  assert.ok(result.every((feed) => feed.posts.length === 0));
+});
+
+test("a failed later archive page keeps earlier posts, and galleries get a preview", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const now = Date.now() / 1000;
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/ids")) {
+      return Response.json({
+        data: [{
+          id: "gallery1",
+          url: "https://www.reddit.com/gallery/gallery1",
+          gallery_data: { items: [{ media_id: "abc" }] },
+          media_metadata: {
+            abc: { status: "valid", p: [{ u: "https://preview.redd.it/door.jpeg?width=640", x: 640 }] },
+          },
+        }],
+      });
+    }
+    const subreddit = url.searchParams.get("subreddit");
+    if (subreddit === "pics" && !url.searchParams.get("before")) {
+      const posts = Array.from({ length: 100 }, (_, index) => ({
+        id: index === 0 ? "gallery1" : `pic${index}`,
+        title: index === 0 ? "Washing machine door" : `Photo ${index}`,
+        score: index === 0 ? 11_000 : 10,
+        created_utc: now - 120 - index,
+        url: index === 0 ? "https://www.reddit.com/gallery/gallery1" : `https://i.redd.it/pic${index}.jpeg`,
+      }));
+      return Response.json({ data: posts });
+    }
+    if (subreddit === "pics") return new Response("", { status: 429, headers: { "retry-after": "3600" } });
+    if (subreddit === "generativeAI") return new Response("", { status: 429, headers: { "retry-after": "3600" } });
+    return Response.json({
+      data: [{
+        id: `${subreddit}1`,
+        title: `${subreddit} post`,
+        score: 4,
+        created_utc: now - 90,
+        url: `https://i.redd.it/${subreddit}.jpeg`,
+      }],
+    });
+  });
+  const started = Date.now();
+  const result = await collectRedditTops(5_000);
+  assert.ok(Date.now() - started < 1000);
+  const pics = result.find((feed) => feed.id === "pics");
+  assert.equal(pics?.posts[0]?.title, "Washing machine door");
+  assert.equal(pics?.posts[0]?.thumbnail, "https://preview.redd.it/door.jpeg?width=640");
+  assert.equal(result.find((feed) => feed.id === "generativeAI")?.posts.length, 0);
+  assert.equal(result.find((feed) => feed.id === "CursedAI")?.posts.length, 1);
+  assert.equal(result.find((feed) => feed.id === "aiArt")?.posts[0]?.thumbnail, "https://i.redd.it/aiArt.jpeg");
 });
 
 test("AI outage still produces a complete source-based brief", async (t) => {

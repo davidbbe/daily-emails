@@ -11,6 +11,17 @@ import type { OperationsReport } from "@/lib/email";
 
 const output = path.resolve(".data/email-preview");
 const operations = operationsFixture();
+const gatewayRolling = operationsFixture();
+gatewayRolling.usage.metrics = gatewayRolling.usage.metrics.map(metric => metric.id === "ai-gateway" ? {
+  ...metric, used: 0.60476, percent: 12.1,
+  detail: "15 Sept 2026, 11:06 UTC–15 Oct 2026, 11:06 UTC · rolling last 30 days · Gateway account total · Vercel Observability metrics; recent usage is provisional · $4.47 credit balance · $1.64 lifetime spend · $5.00 configured 30-day budget; not a provider cap",
+} : metric);
+const gatewayFree = operationsFixture();
+gatewayFree.usage.metrics = gatewayFree.usage.metrics.map(metric => metric.id === "ai-gateway" ? {
+  id: "ai-gateway", label: "AI Gateway lifetime spend", used: 1.64, limit: null,
+  unit: "USD", percent: 0, available: true, limitBasis: "snapshot", source: "live",
+  detail: "Gateway account total · observed 15 Oct 2026, 10:00 UTC · $4.47 credit balance · Rolling 30-day spend unavailable: Vercel metrics temporarily unavailable.",
+} : metric);
 operations.generatedAt = rapidApiFixture().observedAt;
 operations.usage.rapidApi = { available: true, snapshot: rapidApiFixture(), detail: "Offline example: recorded attempts only. Untracked days are not zero; costs are estimates." };
 const month = operationsFixture();
@@ -60,6 +71,8 @@ for (const [filename, content] of [
   ["brief.txt", renderBriefText(brief)],
   ["operations.html", await operationsPreview(operations, "operations")],
   ["operations.txt", renderOperationsText(operations)],
+  ["operations-gateway-free.html", await operationsPreview(gatewayFree, "operations-gateway-free")],
+  ["operations-gateway-rolling.html", await operationsPreview(gatewayRolling, "operations-gateway-rolling")],
   ["operations-month.html", await operationsPreview(month, "operations-month")],
   ["operations-rapidapi-full.html", await operationsPreview(rapidApiFull, "operations-rapidapi-full")],
   ["operations-mobile.html", '<!doctype html><html><head><title>Mobile email preview</title></head><body style="margin:0;background:#e2e8f0"><iframe title="390px mobile preview" src="operations-month.html" style="width:390px;height:3600px;border:0;display:block;margin:auto;"></iframe></body></html>'],

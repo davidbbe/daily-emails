@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { briefFixture, operationsFixture } from "./fixtures";
+import { briefFixture, hideDurableStores, operationsFixture } from "./fixtures";
 
 // Import persistence after changing directory so tests cannot touch real history.
 const originalCwd = process.cwd();
 const workspace = await mkdtemp(path.join(tmpdir(), "daily-emails-delivery-"));
+// Mirror the bundled runtime font while keeping persistence isolated.
+await mkdir(path.join(workspace, "src/assets/fonts"), { recursive: true });
+await copyFile(path.join(originalCwd, "src/assets/fonts/Geist-Regular.ttf"), path.join(workspace, "src/assets/fonts/Geist-Regular.ttf"));
 process.chdir(workspace);
 const { sendDailyEmails } = await import("@/lib/delivery");
 const { renderBriefHtml, renderBriefText, renderOperationsHtml, renderOperationsText, sendOperationsEmail } = await import("@/lib/email");
@@ -18,7 +21,8 @@ async function setup(t: TestContext) {
   const oldEnv = { ...process.env };
   t.after(() => { process.env = oldEnv; });
   Object.assign(process.env, { RESEND_API_KEY: "offline-key", EMAIL_FROM: "brief@example.com", EMAIL_TO: "reader@example.com", APP_BASE_URL: "https://example.com", MARKETS_PAGE_SECRET: "offline-markets-secret" });
-  for (const key of ["BLOB_READ_WRITE_TOKEN", "BLOB_STORE_ID", "VERCEL", "AWS_LAMBDA_FUNCTION_NAME"]) delete process.env[key];
+  for (const key of ["VERCEL", "AWS_LAMBDA_FUNCTION_NAME"]) delete process.env[key];
+  hideDurableStores();
   t.mock.method(console, "warn", () => {});
   await rm(historyPath, { recursive: true, force: true });
 }
@@ -32,7 +36,7 @@ test("operational data lives exclusively in its own HTML and plain-text email", 
     assert.match(content, /https:\/\/example.com\/markets\/offline-markets-secret/);
   }
   for (const content of [renderOperationsHtml(report), renderOperationsText(report)]) {
-    for (const expected of ["uwhmap.com", "Places API", "Nearby Search Enterprise", "AI Gateway month-to-date spend", "Resend monthly emails", "Export data can arrive late"]) {
+    for (const expected of ["uwhmap.com", "Places API", "Nearby Search Enterprise", "AI Gateway rolling 30-day spend", "Resend monthly emails", "Export data can arrive late"]) {
       assert.ok(content.includes(expected), `Missing ${expected}`);
     }
     assert.doesNotMatch(content, /offline-markets-secret|Speeches|WEB TRENDS|REDDIT/);
@@ -47,7 +51,7 @@ test("operations rendering escapes dynamic data and labels unavailable reports",
   const report = operationsFixture();
   report.sites[0].label = '<script>alert("site")</script>';
   report.gcpBilling!.accountLabel = "<billing>";
-  report.usage.metrics[0].detail = "<usage>";
+  report.usage.metrics.find(m => m.id === "resend-monthly")!.detail = "<usage>";
   const html = renderOperationsHtml(report);
   assert.ok(html.includes("&lt;script&gt;"));
   assert.ok(html.includes("&lt;billing&gt;"));

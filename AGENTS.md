@@ -16,7 +16,7 @@ AI Gateway, and Resend. See `README.md` for setup and `.env.example` for variabl
 - `src/lib/brief.ts`, `trends.ts`, `whale-brief.ts`, `valuation.ts`: structured AI output.
 - `src/lib/email.ts`: Gmail HTML and plain-text rendering, then Resend delivery.
 - `src/lib/delivery.ts`: independent main-digest and operations delivery; history after main-digest acceptance.
-- `src/lib/history.ts`, `markets-brief.ts`, `usage.ts`: Blob persistence; local `.data/` fallback.
+- `src/lib/history.ts`, `markets-brief.ts`, `usage.ts`: Blob first, Neon fallback, local `.data/` off Vercel.
 - `src/app/markets/[token]/page.tsx`: token-protected saved daily brief.
 - `src/lib/config.ts`: watchlists, regions, sites, quotas, and model defaults.
 - `vercel.json`: schedule source of truth (`0 9 * * *`, UTC).
@@ -49,7 +49,7 @@ AI Gateway, and Resend. See `README.md` for setup and `.env.example` for variabl
   plans have no percentage alert. Do not overwrite the cache with send headers.
 - BigQuery discovery and query pages share a 60-second collection deadline.
   Never calculate totals from partial pages or rerun SQL to retrieve the next page.
-- Serverless disk is ephemeral/read-only. Use Blob on Vercel; `.data/` is local only.
+- Serverless disk is ephemeral/read-only. Blob is the primary store. Neon (`DATABASE_URL`) keeps the same JSON and is read when Blob fails or is older. `.data/` is local only. The markets page only reads.
 - `BLOB_ACCESS` must match the connected store. Public Blob JSON bypasses the page
   token; use a private store for private data. Never expose tokens or private keys.
 - Emails are opened in Gmail. Keep table layouts, critical inline styles, escaped

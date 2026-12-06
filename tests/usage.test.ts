@@ -3,7 +3,7 @@ import test, { after, type TestContext } from "node:test";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { operationsFixture } from "./fixtures";
+import { hideDurableStores, operationsFixture } from "./fixtures";
 
 // Give persistence a private temporary directory; never touch real local caches.
 const originalCwd = process.cwd();
@@ -24,7 +24,8 @@ async function setup(t: TestContext) {
   t.after(() => { process.env = oldEnv; });
   process.env.RESEND_API_KEY = "offline-full-access-key";
   delete process.env.RESEND_USAGE_API_KEY;
-  for (const key of ["BLOB_READ_WRITE_TOKEN", "BLOB_STORE_ID", "VERCEL", "AWS_LAMBDA_FUNCTION_NAME"]) delete process.env[key];
+  for (const key of ["VERCEL", "AWS_LAMBDA_FUNCTION_NAME"]) delete process.env[key];
+  hideDurableStores();
   t.mock.method(console, "warn", () => {});
   await rm(cachePath, { force: true });
 }
@@ -298,7 +299,7 @@ test("invalid, scoped, stale or mismatched Vercel meters never produce a quota t
   assert.ok((await collectPlatformUsage(now)).every(m => m.available && m.used === 0));
 });
 
-test("compact platform usage shares live dates but retains cache dates and failures", () => {
+test("compact platform usage omits live dates but retains cache dates and failures", () => {
   const report = operationsFixture();
   const range = "3 Sept 2026, 09:00 UTC–3 Oct 2026, 09:00 UTC";
   report.usage.watch = [];
@@ -309,7 +310,7 @@ test("compact platform usage shares live dates but retains cache dates and failu
     { id: "blob-advanced-ops", label: "Blob advanced operations", used: 0, limit: 2000, unit: "ops", percent: 0, available: false, detail: "Meter unavailable: permission denied" },
   ];
   const html = renderOperationsHtml(report);
-  assert.equal(html.split(range).length - 1, 1);
+  assert.ok(!html.includes(range));
   for (const text of ["10 / 100", "20 / 100", "10%", "20%", "CACHED", "2 Oct 2026, 09:00 UTC", "meter timeout", "Cap unverified", "Unavailable", "permission denied"]) {
     assert.ok(html.includes(text), `Missing ${text}`);
   }
@@ -341,26 +342,152 @@ test("platform cache expires at 24 hours and rejects old sources, other teams an
   assert.equal(parse({ ...payload, teamId: undefined }), null);
   assert.equal(parse({ ...payload, metrics: [{ ...payload.metrics[0], used: -1 }] }), null);
 });
-test("Gateway budget uses actual MTD spend even with purchased credits",async t=> {
-  await platformSetup(t);process.env.AI_GATEWAY_API_KEY="offline-key";
-  t.mock.method(globalThis,"fetch",async(input:string|URL|Request)=> {
-    const url=new URL(String(input));
-    if(url.pathname.endsWith("/credits"))return Response.json({balance:"50",total_used:"10"});
-    assert.equal(url.pathname,"/v1/report");assert.equal(url.searchParams.get("start_date"),"2026-10-01");
-    return Response.json({results:[{day:"2026-10-01",total_cost:1.2},{day:"2026-10-02",total_cost:0.8}]});
+function gatewayMetricResponse(value = 2, at = now) {
+  const to = new Date(Math.floor(at.getTime() / 10_000) * 10_000);
+  return {
+    summary: [{ totalCost: value }],
+    query: {
+      scope: { type: "owner", ownerId: "offline-team" },
+      reason: "ai_gateway_chart", event: "aiGatewayRequest",
+      rollups: { totalCost: { measure: "cost", aggregation: "sum" } },
+      groupBy: [] as string[], summaryOnly: true, granularity: { seconds: 10 },
+      startTime: new Date(to.getTime() - 30 * 86400000).toISOString(), endTime: to.toISOString(),
+    },
+  };
+}
+
+test("Gateway reports rolling 30-day spend inside the platform card even with purchased credits", async t => {
+  await platformSetup(t); process.env.AI_GATEWAY_API_KEY = "offline-key";
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/v1/credits") return Response.json({ balance: "50", total_used: "10" });
+    assert.equal(url.origin, "https://vercel.com");
+    assert.equal(url.pathname, "/api/observability/metrics");
+    assert.equal(url.searchParams.get("ownerId"), "offline-team");
+    assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer offline-token");
+    assert.ok(init?.signal); assert.equal(init?.method, "POST");
+    const body = JSON.parse(String(init?.body));
+    assert.deepEqual(body, gatewayMetricResponse().query);
+    return Response.json(gatewayMetricResponse());
   });
-  const m=await collectAiGateway(now);
-  assert.equal(m.available,true);assert.equal(m.used,2);assert.equal(m.percent,40);assert.equal(m.limitBasis,"budget");
-  assert.match(m.detail,/\$50.00 credit balance/);assert.doesNotMatch(m.detail,/free budget/);
+  const m = await collectAiGateway(now);
+  assert.equal(m.available, true); assert.equal(m.used, 2); assert.equal(m.percent, 40);
+  assert.equal(m.label, "AI Gateway rolling 30-day spend"); assert.equal(m.limitBasis, "budget");
+  assert.match(m.detail, /3 Sept 2026, 09:00 UTC–3 Oct 2026, 09:00 UTC/);
+  assert.match(m.detail, /rolling last 30 days/); assert.match(m.detail, /\$50.00 credit balance/);
+  assert.doesNotMatch(m.detail, /month-to-date|monthly budget|free budget/);
 });
 
-test("free Gateway plan retains credit balance but cannot claim measured monthly spend",async t=> {
-  await platformSetup(t);process.env.AI_GATEWAY_API_KEY="offline-key";
-  t.mock.method(globalThis,"fetch",async(input:string|URL|Request)=>String(input).endsWith("/credits")
-    ? Response.json({balance:"4.25",total_used:"0.75"})
-    : Response.json({error:{message:"Spend report access requires a paid plan",type:"forbidden"}},{status:403}));
-  const m=await collectAiGateway(now);
-  assert.equal(m.available,false);assert.equal(m.percent,0);
-  assert.match(m.detail,/\$4.25 credit balance/);assert.match(m.detail,/paid plan/);
-  assert.match(m.detail,/not a monthly spend measurement/);
+test("Gateway uses exactly 30 days across month, leap-year and year boundaries", async t => {
+  await platformSetup(t); process.env.AI_GATEWAY_API_KEY = "offline-key";
+  for (const [at, from, to] of [
+    ["2026-11-01T00:01:23.456Z", "2026-10-02T00:01:20.000Z", "2026-11-01T00:01:20.000Z"],
+    ["2026-03-01T00:00:05.000Z", "2026-01-30T00:00:00.000Z", "2026-03-01T00:00:00.000Z"],
+    ["2028-03-01T00:00:05.000Z", "2028-01-31T00:00:00.000Z", "2028-03-01T00:00:00.000Z"],
+    ["2027-01-01T00:00:00.000Z", "2026-12-02T00:00:00.000Z", "2027-01-01T00:00:00.000Z"],
+  ]) {
+    t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith("/credits")) return Response.json({ balance: "4.47", total_used: "1.64" });
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.startTime, from); assert.equal(body.endTime, to);
+      assert.equal(body.summaryOnly, true); assert.deepEqual(body.groupBy, []);
+      assert.equal(Date.parse(to) - Date.parse(from), 30 * 86400000);
+      return Response.json({ summary: [{ totalCost: 0.60476 }], query: body });
+    });
+    const m = await collectAiGateway(new Date(at));
+    assert.equal(m.used, 0.60476); assert.equal(m.percent, 12.1); assert.equal(m.available, true);
+    assert.match(m.detail, /recent usage is provisional/);
+  }
+});
+
+test("Gateway rolling budget prefers the new setting and accepts the legacy amount", async t => {
+  await platformSetup(t); process.env.AI_GATEWAY_API_KEY = "offline-key";
+  process.env.AI_GATEWAY_30_DAY_BUDGET = "10"; process.env.AI_GATEWAY_MONTHLY_BUDGET = "20";
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => String(input).endsWith("/credits")
+    ? Response.json({ balance: "50", total_used: "10" }) : Response.json(gatewayMetricResponse(1)));
+  const preferred = await collectAiGateway(now);
+  assert.equal(preferred.limit, 10); assert.equal(preferred.percent, 10);
+  assert.match(preferred.detail, /\$10.00 configured 30-day budget/);
+  delete process.env.AI_GATEWAY_30_DAY_BUDGET;
+  const legacy = await collectAiGateway(now);
+  assert.equal(legacy.limit, 20); assert.equal(legacy.percent, 5);
+  assert.doesNotMatch(legacy.detail, /monthly budget/);
+});
+
+test("Gateway retains verified lifetime usage if rolling-period metrics fail", async t => {
+  await platformSetup(t); process.env.AI_GATEWAY_API_KEY = "offline-key";
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => String(input).endsWith("/credits")
+    ? Response.json({ balance: "4.25", total_used: "0.75" }) : new Response("Unavailable", { status: 503 }));
+  const m = await collectAiGateway(now);
+  assert.equal(m.available, true); assert.equal(m.used, 0.75); assert.equal(m.percent, 0);
+  assert.equal(m.label, "AI Gateway lifetime spend"); assert.equal(m.limit, null);
+  assert.equal(m.limitBasis, "snapshot"); assert.equal(m.source, "live");
+  assert.match(m.detail, /\$4.25 credit balance/); assert.match(m.detail, /Rolling 30-day spend unavailable/);
+  assert.match(m.detail, /observed 3 Oct 2026, 09:00 UTC/);
+  const report = operationsFixture(); report.usage.metrics = [m]; report.usage.watch = [];
+  const html = renderOperationsHtml(report), text = renderOperationsText(report);
+  assert.match(html, /AI Gateway lifetime spend/); assert.match(html, /\$0.75/);
+  assert.doesNotMatch(html, /Gateway account total|\$4.25 credit balance|observed 3 Oct 2026/);
+  assert.match(html, /AI Gateway rolling 30-day budget usage is unavailable/);
+  assert.match(text, /AI Gateway lifetime spend: \$0.75 \(Snapshot only\)/);
+  assert.doesNotMatch(html, />0%<|All tracked quotas|No cap/);
+  assert.doesNotMatch(text.split("\n").find(line => line.startsWith("- AI Gateway"))!, /\(0%\)|No cap| \/ /);
+  assert.doesNotMatch(text, /All tracked quotas/);
+  report.usage.metrics.push(
+    { id: "edge-requests", label: "CDN Requests", used: 10, limit: null, unit: "requests", percent: 0, available: true, limitBasis: "unknown", detail: "Plan unverified" },
+    { id: "function-invocations", label: "Function invocations", used: 0, limit: null, unit: "invocations", percent: 0, available: false, detail: "Meter unavailable" },
+  );
+  assert.match(renderOperationsText(report), /rolling 30-day budget usage is unavailable; some caps are unverified; some other readings are also unavailable/);
+});
+
+test("Gateway accepts measured zero but rejects missing, partial, filtered or mismatched rolling totals", async t => {
+  await platformSetup(t); process.env.AI_GATEWAY_API_KEY = "offline-key";
+  const missing = gatewayMetricResponse(); missing.summary = [];
+  const grouped = gatewayMetricResponse(); grouped.query.groupBy = ["projectId"];
+  const wrong = gatewayMetricResponse(); wrong.query.rollups.totalCost.measure = "requests";
+  const wrongTeam = gatewayMetricResponse(); wrongTeam.query.scope.ownerId = "another-team";
+  const wrongPeriod = gatewayMetricResponse(); wrongPeriod.query.startTime = "2026-10-01T00:00:00.000Z";
+  for (const [payload, available] of [
+    [gatewayMetricResponse(0), true], [missing, false], [grouped, false], [wrong, false],
+    [wrongTeam, false], [wrongPeriod, false], [gatewayMetricResponse(-1), false],
+    [{ ...gatewayMetricResponse(), partial: true }, false],
+    [{ ...gatewayMetricResponse(), truncated: true }, false],
+    [{ ...gatewayMetricResponse(), meta: { errors: ["timeout"] } }, false],
+    [{ ...gatewayMetricResponse(), query: { ...gatewayMetricResponse().query, filter: "projectId eq 'other'" } }, false],
+  ] as const) {
+    t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => String(input).endsWith("/credits")
+      ? new Response("Unavailable", { status: 503 }) : Response.json(payload));
+    const m = await collectAiGateway(now);
+    assert.equal(m.available, available); assert.equal(m.percent, 0);
+    if (available) { assert.equal(m.used, 0); assert.equal(m.limitBasis, "budget"); assert.match(m.detail, /Credit balance unavailable/); }
+  }
+});
+
+test("Gateway never converts failed or invalid credit data into a verified zero", async t => {
+  await platformSetup(t); process.env.AI_GATEWAY_API_KEY = "offline-key";
+  for (const credits of [new Response("Unavailable", { status: 503 }), Response.json({ balance: "", total_used: "" }), Response.json({ balance: "4", total_used: "NaN" }), Response.json({ balance: "4", total_used: "-1" })]) {
+    t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => String(input).endsWith("/credits")
+      ? credits.clone() : new Response("Unavailable", { status: 503 }));
+    const m = await collectAiGateway(now);
+    assert.equal(m.available, false); assert.equal(m.percent, 0); assert.match(m.detail, /Credit balance unavailable/);
+  }
+});
+
+test("AI Gateway shares the Vercel platform card while retaining its account scope and budget", () => {
+  const report = operationsFixture(); report.usage.watch = [];
+  const range = "3 Sept 2026, 09:00 UTC–3 Oct 2026, 09:00 UTC";
+  const html = renderOperationsHtml(report);
+  const platform = html.indexOf('>Vercel platform<');
+  const gateway = html.indexOf('AI Gateway rolling 30-day spend', platform);
+  const resend = html.indexOf('alt="Resend"', platform);
+  assert.ok(platform > 0 && gateway > platform && resend > gateway);
+  assert.equal((html.match(/>Vercel platform</g) ?? []).length, 1);
+  assert.doesNotMatch(html, />AI Gateway<\/span>|Account spend · Credit balance/);
+  assert.match(html, /40% of budget/);
+  assert.match(html, /Vercel usage: rolling 30-day window\./);
+  assert.doesNotMatch(html, /Live hosting readings:|Hosting: rolling|reporting period shown below/);
+  assert.doesNotMatch(html, /Gateway account total|credit balance|configured 30-day budget/);
+  assert.match(renderOperationsText(report), /configured 30-day budget/);
+  assert.ok(!html.includes(range));
+  assert.ok(renderOperationsText(report).includes(range));
 });

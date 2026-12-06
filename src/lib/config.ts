@@ -300,8 +300,8 @@ export const DEFAULT_MODEL = "openai/gpt-5-mini";
 /** Flag metrics in the daily email when used/limit is at or above this % */
 export const USAGE_WATCH_THRESHOLD = 50;
 
-/** Default AI Gateway free monthly credit allowance (USD) */
-export const AI_GATEWAY_MONTHLY_BUDGET_USD = 5;
+/** Configured rolling 30-day AI spend reference, not a provider/free-credit cap. */
+export const AI_GATEWAY_30_DAY_BUDGET_USD = 5;
 
 /** Hobby Blob included storage (1 GB, SI) for near-limit watch */
 export const BLOB_HOBBY_STORAGE_BYTES = 1_000_000_000;
