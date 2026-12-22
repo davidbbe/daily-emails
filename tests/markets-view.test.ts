@@ -92,6 +92,25 @@ test("filler session context and trend descriptions are dropped", () => {
   );
 });
 
+test("trend descriptions are never cut at an abbreviation or a decimal point", () => {
+  for (const whole of [
+    "Suriya explained the closure of Summit Electronic Co. Ltd. , stating his son's interest in other businesses.",
+    "Suriya explained why Summit Electronic Co. Ltd. closed. His son prefers other businesses.",
+    "Dr. Somchai met the U.S. Senate about a 1.5 million baht grant.",
+  ]) assert.equal(meaningfulTrendDescription(whole), whole);
+
+  // The sentence that produced "Ltd. , stating…" is filler as a whole, so nothing is left of it.
+  assert.equal(
+    meaningfulTrendDescription("Suriya is trending after the closure of Summit Electronic Co. Ltd. , stating his son's interest in other businesses."),
+    undefined,
+  );
+  // A company name or initials can still end a sentence.
+  for (const [text, kept] of [
+    ["Searches follow a new phone from Apple Inc. The reason is not specified.", "Searches follow a new phone from Apple Inc."],
+    ["Searches follow a storm in the U.S. The reason is not specified.", "Searches follow a storm in the U.S."],
+  ]) assert.equal(meaningfulTrendDescription(text), kept);
+});
+
 function marketsFixture(): MarketsBrief {
   const brief = briefFixture();
   return {

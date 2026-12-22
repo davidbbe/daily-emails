@@ -217,10 +217,30 @@ const FILLER_SENTENCE = [
   /\bis (currently )?(trending|searching highly|rising in searches)\b/i,
 ];
 
+const SENTENCE_BREAK = /(?<=[.!?]["”’')]*)\s+(?=["“‘'(]*[A-Z0-9])/;
+const TITLE_ABBREVIATION = /\b(Mr|Mrs|Ms|Dr|Prof|St|Gov|Sen|Rep|Gen|Lt|Col|Sgt|No|vs)\.$/;
+const INITIAL = /\b[A-Z]\.$/;
+const SENTENCE_OPENER = /^(The|This|These|It|Its|There|People|Search(es)?|Interest)\b/;
+
+/** Splits text into sentences without breaking at "Co. Ltd.", "Dr. Smith", "U.S. Senate" or "1.5". */
+function splitSentences(text: string): string[] {
+  const sentences: string[] = [];
+  for (const part of text.split(SENTENCE_BREAK)) {
+    const previous = sentences.at(-1);
+    const continues =
+      previous !== undefined &&
+      (TITLE_ABBREVIATION.test(previous) ||
+        (/\bCo\.$/.test(previous) && /^(Ltd|Inc)\b/.test(part)) ||
+        (INITIAL.test(previous) && !SENTENCE_OPENER.test(part)));
+    if (continues) sentences[sentences.length - 1] = `${previous} ${part}`;
+    else sentences.push(part);
+  }
+  return sentences;
+}
+
 /** Drop filler sentences from a trend description; returns undefined when nothing useful is left. */
 export function meaningfulTrendDescription(value: string | null | undefined): string | undefined {
-  const sentences = (value ?? "").trim().match(/[^.!?]+[.!?]*/g) ?? [];
-  const kept = sentences
+  const kept = splitSentences((value ?? "").trim())
     .map((sentence) => sentence.trim())
     .filter((sentence) => sentence && !FILLER_SENTENCE.some((pattern) => pattern.test(sentence)));
   const text = kept.join(" ").trim();

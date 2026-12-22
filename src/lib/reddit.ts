@@ -201,8 +201,9 @@ async function fetchArchivePage(
     throw new Error(`status code ${response.status}`);
   }
 
-  const body = (await response.json()) as { data?: ArchivePost[] };
-  return Array.isArray(body.data) ? body.data : [];
+  const body = (await response.json()) as { data?: ArchivePost[]; error?: string };
+  if (!Array.isArray(body.data)) throw new Error(body.error || "no post list in the response");
+  return body.data;
 }
 
 /** Galleries and videos omit an image URL on the search row. The id lookup has the preview. */
@@ -302,6 +303,12 @@ export async function collectRedditTops(
     } catch (error) {
       console.warn(`reddit: r/${sub.id} failed`, error);
     }
+  }
+
+  // One subreddit can have a quiet day; all of them empty means the archive stopped collecting.
+  if (![...results.values()].some((posts) => posts.length > 0)) {
+    console.warn("reddit: no subreddit returned a post from the last 24 hours");
+    return unavailableRedditFeeds();
   }
 
   return unavailableRedditFeeds().map((feed) => {

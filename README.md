@@ -247,7 +247,7 @@ node --import tsx scripts/preview-emails.ts
 Tests are offline and mock provider responses. The production build needs network access for Google fonts. The scripts `scripts/send-test-email.ts` and `scripts/send-live-test-email.ts` send both real emails and can update shared Blob data; use them only for intentional live sends.
 
 - News feed failures are isolated per ticker/person and labeled as unavailable, rather than a verified quiet session. The main email also shows a notice when remarks, Google Trends, or Reddit could not be checked, and the markets page does the same for insider filings and 13Fs.
-- Reddit batches, fallback windows, rate-limit waits, and retries share a 60-second budget; completed feeds survive a timeout.
+- Reddit batches, fallback windows, rate-limit waits, and retries share a 60-second budget; completed feeds survive a timeout. If no subreddit returns a post from the last 24 hours, the archive is treated as down and the email shows the notice.
 - Missing Resend configuration fails before research or AI spending. A send counts as successful only when Resend returns an email ID.
 - Identical email payloads share a Resend idempotency key, protecting retries within [Resend's 24-hour window](https://resend.com/docs/dashboard/emails/idempotency-keys). Regenerating a new brief changes the payload; this is not a distributed lock or a guarantee of one run per calendar day.
 - Markets persistence is best-effort before sending, so the CTA can load immediately. History is updated only after confirmed main-digest delivery. Blob is written first and mirrored to Neon. A failed Blob write still leaves the JSON in Neon, and the page reads that copy. A failed save does not turn an accepted email into a failed send.

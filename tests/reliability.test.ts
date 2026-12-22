@@ -119,6 +119,28 @@ test("Reddit stops rate-limit waits at its collection deadline", async (t) => {
   assert.ok(result.every((feed) => feed.posts.length === 0 && feed.unavailable));
 });
 
+test("a Reddit archive that answers without any posts is reported as an outage", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const old = { id: "old1", title: "Old post", score: 9, created_utc: Date.now() / 1000 - 5 * 86_400 };
+  let reply: unknown;
+  t.mock.method(globalThis, "fetch", async () => Response.json(reply));
+  for (reply of [{ data: [] }, { data: null, error: "Technical difficulties" }, { data: [old] }]) {
+    assert.ok((await collectRedditTops(5_000)).every((feed) => feed.unavailable), JSON.stringify(reply));
+  }
+});
+
+test("one quiet subreddit is not an outage when the others have posts", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+    const subreddit = new URL(String(input)).searchParams.get("subreddit");
+    const post = { id: "a1", title: "A post", created_utc: Date.now() / 1000 - 60, url: "https://i.redd.it/a.jpeg" };
+    return Response.json({ data: subreddit === "CursedAI" ? [] : [post] });
+  });
+  const result = await collectRedditTops(5_000);
+  assert.ok(result.every((feed) => !feed.unavailable));
+  assert.equal(result.find((feed) => feed.id === "CursedAI")?.posts.length, 0);
+});
+
 test("a failed later archive page keeps earlier posts, and galleries get a preview", async (t) => {
   t.mock.method(console, "warn", () => {});
   const now = Date.now() / 1000;
