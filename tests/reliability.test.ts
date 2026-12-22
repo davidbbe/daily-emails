@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import Parser from "rss-parser";
-import { fallbackCoreBrief, generateDailyBrief, normalizeCore } from "@/lib/brief";
+import { fallbackCoreBrief, generateDailyBrief, normalizeCore, personSources } from "@/lib/brief";
 import { parseTrafficScore, collectNewsFeeds } from "@/lib/research";
 import { collectRedditTops } from "@/lib/reddit";
 import { computeRsi14 } from "@/lib/sentiment";
-import { TICKERS } from "@/lib/config";
+import { PEOPLE, TICKERS } from "@/lib/config";
 import { researchFixture } from "./fixtures";
 
 test("traffic labels retain their magnitude and decimals", () => {
@@ -44,19 +44,19 @@ test("fallback retains original headlines with working source links", () => {
 
 test("person remarks require a valid source index", () => {
   const research = researchFixture();
-  research.people.musk = [{ title: "Sourced post", link: "https://example.com/post", publishedAt: research.collectedAt }];
+  research.people.musk = [{ title: "Sourced post", link: "https://example.com/post", publishedAt: research.collectedAt, source: "X" }];
   const object = fallbackCoreBrief(research);
   object.people = [{ id: "musk", name: "Elon Musk", summary: undefined, quote: undefined, sourceIndex: undefined, items: [{ summary: "Unsupported", quote: undefined, sourceIndex: 50, marketImpact: "high" }, { summary: "Supported", quote: undefined, sourceIndex: 0, marketImpact: "high" }] }];
-  assert.deepEqual(normalizeCore(object, research).people[0].items, [{ summary: "Supported", sourceUrl: "https://example.com/post" }]);
+  assert.deepEqual(normalizeCore(object, research).people[0].items, [{ summary: "Supported", sourceUrl: "https://example.com/post", sourceName: "X" }]);
 });
 
 test("person remarks rated low or no market impact are dropped", () => {
   const research = researchFixture();
   research.people.musk = [
-    { title: "Feud post", link: "https://example.com/feud", publishedAt: research.collectedAt },
-    { title: "Tariff post", link: "https://example.com/tariff", publishedAt: research.collectedAt },
+    { title: "Feud post", link: "https://example.com/feud", publishedAt: research.collectedAt, source: "X" },
+    { title: "Tariff post", link: "https://example.com/tariff", publishedAt: research.collectedAt, source: "X" },
   ];
-  research.people.trump = [{ title: "Crime post", link: "https://example.com/crime", publishedAt: research.collectedAt }];
+  research.people.trump = [{ title: "Crime post", link: "https://example.com/crime", publishedAt: research.collectedAt, source: "Truth Social" }];
   const object = fallbackCoreBrief(research);
   object.people = [
     { id: "musk", name: "Elon Musk", summary: undefined, quote: undefined, sourceIndex: undefined, items: [
@@ -70,6 +70,24 @@ test("person remarks rated low or no market impact are dropped", () => {
   const people = normalizeCore(object, research).people;
   assert.deepEqual(people.map((person) => person.id), ["musk"]);
   assert.deepEqual(people[0].items.map((item) => item.summary), ["Backed new auto tariffs."]);
+});
+
+test("coverage about a person cannot be shown as something they said", () => {
+  const research = researchFixture();
+  const item = (title: string) => ({ title, link: `https://example.com/${title.length}`, publishedAt: research.collectedAt, source: "Reuters" });
+  research.people.huang = [
+    item("Chuck Schumer urges Nvidia CEO Jensen Huang to resign"),
+    item("Jensen Huang tells Nvidia staff ‘I let you down’"),
+  ];
+  assert.deepEqual(personSources(research, PEOPLE.find((person) => person.id === "huang")!).map((source) => source.title), [research.people.huang[1].title]);
+  const object = fallbackCoreBrief(research);
+  const remark = (quote: string, sourceIndex: number) => ({ id: "huang", name: "Jensen Huang", summary: undefined, quote: undefined, sourceIndex: undefined, items: [{ summary: "Huang apologized to staff.", quote, sourceIndex, marketImpact: "high" as const }] });
+  object.people = [remark("I let you down", 0)];
+  assert.equal(normalizeCore(object, research).people[0].items[0].quote, "I let you down");
+  object.people = [remark("Chuck Schumer urges Nvidia CEO", 0)];
+  assert.equal(normalizeCore(object, research).people[0].items[0].quote, undefined);
+  object.people = [remark("I let you down", 1)];
+  assert.deepEqual(normalizeCore(object, research).people, []);
 });
 
 test("one failed RSS feed does not abort collection of other headlines", async (t) => {
@@ -98,7 +116,7 @@ test("Reddit stops rate-limit waits at its collection deadline", async (t) => {
   assert.ok(Date.now() - started < 1000);
   assert.equal(calls, 4);
   assert.equal(result.length, 4);
-  assert.ok(result.every((feed) => feed.posts.length === 0));
+  assert.ok(result.every((feed) => feed.posts.length === 0 && feed.unavailable));
 });
 
 test("a failed later archive page keeps earlier posts, and galleries get a preview", async (t) => {
@@ -147,7 +165,8 @@ test("a failed later archive page keeps earlier posts, and galleries get a previ
   const pics = result.find((feed) => feed.id === "pics");
   assert.equal(pics?.posts[0]?.title, "Washing machine door");
   assert.equal(pics?.posts[0]?.thumbnail, "https://preview.redd.it/door.jpeg?width=640");
-  assert.equal(result.find((feed) => feed.id === "generativeAI")?.posts.length, 0);
+  assert.equal(result.find((feed) => feed.id === "generativeAI")?.unavailable, true);
+  assert.equal(pics?.unavailable, undefined);
   assert.equal(result.find((feed) => feed.id === "CursedAI")?.posts.length, 1);
   assert.equal(result.find((feed) => feed.id === "aiArt")?.posts[0]?.thumbnail, "https://i.redd.it/aiArt.jpeg");
 });
@@ -163,6 +182,7 @@ test("AI outage still produces a complete source-based brief", async (t) => {
   const brief = await generateDailyBrief(research);
   assert.equal(brief.tickers.length, TICKERS.length);
   assert.equal(brief.tickers[0].bullets[0].text, "Available headline");
+  assert.equal(brief.peopleUnavailable?.length, PEOPLE.length);
 });
 
 test("all five structured AI calls validate and enrich the daily brief", async (t) => {
@@ -178,7 +198,7 @@ test("all five structured AI calls validate and enrich the daily brief", async (
   research.tickers.TSLA = [{ title: "Sourced catalyst", link: "https://example.com/news", publishedAt: research.collectedAt }];
   research.people.musk = [{ title: "Own post", link: "https://example.com/post", publishedAt: research.collectedAt, source: "X" }];
   research.trends.us = [{ title: "黄金", approxTraffic: "100K+", trafficScore: 100000 }];
-  research.trends.thailand = [{ title: "ทองคำ", approxTraffic: "100K+", trafficScore: 100000 }];
+  research.trends.thailand = [{ title: "ทองคำ", newsTitle: "ราคาทองวันนี้", approxTraffic: "100K+", trafficScore: 100000 }];
   research.valuation = [{ tickerId: "TSLA", quoteSymbol: "TSLA", pe: 20, sourceUrl: "https://example.com/value" }];
   research.whales.clusterBuys = [{ ticker: "TSLA", name: "Tesla", buyerCount: 3 }];
   const kinds = new Set<string>();
@@ -205,7 +225,7 @@ test("all five structured AI calls validate and enrich the daily brief", async (
     } else if (properties.items) {
       kinds.add("us"); object = { items: [{ id: "us:0", titleEn: "Gold", newsTitleEn: null }] };
     } else if (properties.regions) {
-      kinds.add("thailand"); object = { regions: [{ id: "thailand", items: [{ id: "thailand:0", titleEn: "Gold", descriptionEn: "Gold searches are rising." }] }] };
+      kinds.add("thailand"); object = { regions: [{ id: "thailand", items: [{ id: "thailand:0", titleEn: "Gold", newsTitleEn: "Gold price today", descriptionEn: "Gold searches are rising." }] }] };
     } else if (properties.notes) {
       kinds.add("valuation"); object = { notes: [{ tickerId: "TSLA", stance: "Fair", note: "Multiples look fair." }] };
     } else {
@@ -225,6 +245,8 @@ test("all five structured AI calls validate and enrich the daily brief", async (
   assert.equal(brief.valuation[0].valueStance, "Fair");
   assert.equal(brief.whales.briefing, "Three funds added Tesla.");
   assert.deepEqual(brief.trends.crossRegion, ["Gold"]);
+  assert.equal(brief.trends.regions.find((region) => region.id === "thailand")?.items[0].newsTitleEn, "Gold price today");
+  assert.deepEqual(brief.peopleUnavailable, []);
 });
 
 test("Gemini model override preserves disabled thinking for the brief", async (t) => {

@@ -14,6 +14,8 @@ export type RedditSubFeed = {
   label: string;
   window: RedditWindow;
   posts: RedditPost[];
+  /** The source failed or was not reached in time; distinct from a quiet day. */
+  unavailable?: boolean;
 };
 
 type ArchiveImage = {
@@ -296,17 +298,24 @@ export async function collectRedditTops(
   for (const sub of REDDIT_SUBREDDITS) {
     if (signal.aborted) break;
     try {
-      const posts = await fetchSubredditTop(sub.id, sub.limit, signal);
-      if (posts.length > 0) results.set(sub.id.toLowerCase(), posts);
+      results.set(sub.id, await fetchSubredditTop(sub.id, sub.limit, signal));
     } catch (error) {
       console.warn(`reddit: r/${sub.id} failed`, error);
     }
   }
 
+  return unavailableRedditFeeds().map((feed) => {
+    const posts = results.get(feed.id);
+    return posts ? { id: feed.id, label: feed.label, window: feed.window, posts } : feed;
+  });
+}
+
+export function unavailableRedditFeeds(): RedditSubFeed[] {
   return REDDIT_SUBREDDITS.map((sub) => ({
     id: sub.id,
     label: `r/${sub.id}`,
-    window: "day" as const,
-    posts: results.get(sub.id.toLowerCase()) ?? [],
+    window: "day",
+    posts: [],
+    unavailable: true,
   }));
 }

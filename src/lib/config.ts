@@ -225,7 +225,10 @@ export const PEOPLE = [
 
 export type PersonConfig = (typeof PEOPLE)[number];
 
-/** Headlines kept per person so the model can pick one market-moving remark */
+/** Headlines fetched per person, before keeping those that quote or attribute a statement to them */
+export const PERSON_NEWS_POOL = 100;
+
+/** Attributed headlines kept per person so the model can pick one market-moving remark */
 export const PERSON_NEWS_LIMIT = 24;
 
 /** Own posts kept per social account for the model to choose from */

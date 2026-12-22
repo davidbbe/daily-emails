@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TrendingNowItem } from "google-trends-now";
+import Parser from "rss-parser";
 import {
   embeddedTrendRows,
+  fetchRecentNews,
+  headlineMatchesTrend,
+  searchTrendNews,
   rssNewsByTitle,
   selectTrendingItems,
 } from "@/lib/research";
 import { renderBriefHtml, renderBriefText } from "@/lib/email";
 import { redditPostsFromArchive } from "@/lib/reddit";
+import { parseCompanyList } from "@/lib/stock-universe";
 import { briefFixture } from "./fixtures";
 
 function trend(query: string, volume: number, categoryId: number): TrendingNowItem {
@@ -38,6 +43,72 @@ test("embedded trends page rows keep the query list", () => {
   assert.equal(rows.length, 2);
   assert.equal(rows[0][0], "gold");
   assert.equal(rows[1][0], "match");
+});
+
+test("news items keep the publisher and drop it from the title", async (t) => {
+  const pubDate = new Date().toUTCString();
+  const xml = `<?xml version="1.0"?><rss version="2.0"><channel><title>News</title><item><title>Tesla rises 5% - The Motley Fool</title><link>https://news.google.com/a</link><pubDate>${pubDate}</pubDate><source url="https://www.fool.com">The Motley Fool</source></item><item><title>No publisher - here</title><link>https://news.google.com/b</link><pubDate>${pubDate}</pubDate></item></channel></rss>`;
+  t.mock.method(Parser.prototype, "parseURL", async function (this: Parser) { return this.parseString(xml); });
+  const items = await fetchRecentNews("TSLA");
+  assert.deepEqual(items.map((item) => [item.title, item.source]), [["Tesla rises 5%", "The Motley Fool"], ["No publisher - here", undefined]]);
+});
+
+test("news requests are spaced out, retried when rate limited, and hide non-English publishers", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let active = 0;
+  let peak = 0;
+  const attempts = new Map<string, number>();
+  t.mock.method(Parser.prototype, "parseURL", async (url: string) => {
+    attempts.set(url, (attempts.get(url) ?? 0) + 1);
+    peak = Math.max(peak, ++active);
+    await new Promise((resolve) => setImmediate(resolve));
+    active -= 1;
+    if (url.includes("limited") && attempts.get(url)! <= 2) throw new Error("Status code 429");
+    if (url.includes("down")) throw new Error("Status code 503");
+    return { items: [{ title: "Headline - 매일경제", link: "https://example.com/1", isoDate: new Date().toISOString(), source: "매일경제" }] };
+  });
+  const pending = Promise.allSettled([..."abcdefghij"].map((id) => fetchRecentNews(id)).concat(fetchRecentNews("limited"), fetchRecentNews("down")));
+  let settled = false;
+  void pending.then(() => { settled = true; });
+  while (!settled) { t.mock.timers.tick(1000); await new Promise((resolve) => setImmediate(resolve)); }
+  const results = await pending;
+  assert.equal(peak, 3);
+  assert.deepEqual(results.slice(0, 11).map((result) => result.status), Array(11).fill("fulfilled"));
+  assert.equal(results[11].status, "rejected");
+  assert.deepEqual([...attempts.values()].sort(), [...Array(11).fill(1), 3]);
+  const [item] = (results[0] as PromiseFulfilledResult<Awaited<ReturnType<typeof fetchRecentNews>>>).value;
+  assert.deepEqual([item.title, item.source], ["Headline", undefined]);
+});
+
+test("company lists parse in the current column/row format and the older record format", () => {
+  const payload = (data: unknown[]) => ({ nodes: [{ type: "data", data }] });
+  const current = payload([{ stockData: 1 }, { columns: 2, rows: 3 }, [4, 5, 6], [7], "s", "n", "marketCap", [8, 9, 10], "BRK.B", "Berkshire Hathaway", 1e12]);
+  const older = payload([{ stockData: 1 }, [2], { s: 3, n: 4, marketCap: 5 }, "BRK.B", "Berkshire Hathaway", 1e12]);
+  for (const list of [current, older]) {
+    assert.deepEqual(parseCompanyList(list, "sp500"), [{ ticker: "BRK.B", name: "Berkshire Hathaway", marketCap: 1e12, tier: "sp500" }]);
+  }
+  assert.deepEqual(parseCompanyList(payload([{ stockData: 1 }, "changed again"]), "sp500"), []);
+});
+
+test("trend news search uses the first matching headline and survives a failed search", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  assert.equal(headlineMatchesTrend("trump accounts", "SpaceX shares hit Trump Accounts today"), true);
+  assert.equal(headlineMatchesTrend("tornado watch", "Local bakery wins award"), false);
+  assert.equal(headlineMatchesTrend("ราคาทอง", "ทองคำวันนี้"), true);
+  const isoDate = new Date().toISOString();
+  const urls: string[] = [];
+  t.mock.method(Parser.prototype, "parseURL", async (url: string) => {
+    urls.push(url);
+    if (url.includes("broken")) throw new Error("HTTP 503");
+    return { items: [
+      { title: "Local bakery wins award", link: "https://example.com/1", isoDate },
+      { title: "Tornado watch issued - Example", link: "https://example.com/2", isoDate, source: "Example" },
+    ] };
+  });
+  assert.deepEqual(await searchTrendNews("tornado watch", "US"), { newsTitle: "Tornado watch issued", newsUrl: "https://example.com/2", newsSource: "Example" });
+  await searchTrendNews("ราคาทอง", "TH");
+  assert.match(urls[1], /gl=TH/);
+  assert.deepEqual(await searchTrendNews("broken", "US"), {});
 });
 
 test("trend selection drops sports and keeps the highest volume", () => {

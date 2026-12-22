@@ -5,6 +5,7 @@ import {
   getBriefModelSettings,
   PEOPLE,
   PERSON_NEWS_LIMIT,
+  type PersonConfig,
   TICKERS,
   isOvernightTicker,
   personPickCount,
@@ -16,6 +17,7 @@ import type { NewsItem, ResearchBundle } from "@/lib/research";
 import type { RedditSubFeed } from "@/lib/reddit";
 import type { SentimentReport } from "@/lib/sentiment";
 import { buildBriefTrends, type BriefTrends } from "@/lib/trends";
+import { headlineAttributesTo, isOwnPost, verifiedQuote } from "@/lib/attribution";
 import { emptyInsiderBrief, type InsiderBrief } from "@/lib/openinsider";
 import { annotateValuation, type TickerValuation } from "@/lib/valuation";
 import { buildWhaleBrief, type WhaleBrief } from "@/lib/whale-brief";
@@ -102,6 +104,8 @@ export type EarningsEvent = {
 export type DailyBrief = {
   tickers: TickerBrief[];
   people: PersonBrief[];
+  /** People whose remarks could not be checked today (feed or AI failure). */
+  peopleUnavailable?: string[];
   earningsCalendar: EarningsEvent[];
   /** Tickers whose earnings dates could not be checked today. */
   earningsUnavailable?: string[];
@@ -198,6 +202,20 @@ function formatIndexedNews(items: NewsItem[], limit = 5) {
     .join("\n");
 }
 
+/**
+ * The only items a person's remarks may come from: their own posts, or headlines that
+ * present them as the speaker. The model indexes into this list, so coverage that is
+ * merely about someone can never be shown as something they said.
+ */
+export function personSources(bundle: ResearchBundle, person: PersonConfig): NewsItem[] {
+  const items = bundle.people[person.id] ?? [];
+  const posts = items.filter(isOwnPost);
+  if (posts.length > 0) return posts;
+  return items
+    .filter((item) => headlineAttributesTo(person.name, item.title))
+    .slice(0, PERSON_NEWS_LIMIT);
+}
+
 function formatSources(bundle: ResearchBundle) {
   const lines: string[] = [];
 
@@ -208,8 +226,8 @@ function formatSources(bundle: ResearchBundle) {
 
   for (const person of PEOPLE) {
     const social = personSocial(person);
-    const items = bundle.people[person.id] ?? [];
-    const hasOwnPosts = items.some((item) => item.source === "X" || item.source === "Truth Social");
+    const items = personSources(bundle, person);
+    const hasOwnPosts = items.some(isOwnPost);
     const kind =
       social === "x" && hasOwnPosts
         ? "own X posts from the last 24 hours"
@@ -219,7 +237,7 @@ function formatSources(bundle: ResearchBundle) {
     lines.push(
       `\n## ${person.name} (id=${person.id}) — ${kind}; pick up to ${personPickCount(person)}`,
     );
-    lines.push(formatIndexedNews(items, Math.max(PERSON_NEWS_LIMIT, items.length)));
+    lines.push(formatIndexedNews(items, items.length));
   }
 
   return lines.join("\n");
@@ -265,7 +283,7 @@ For each person:
 - Everyone else: include them only if they themselves said, posted, or announced something in this window. Choose at most ONE item.
 - Each item: one short sentence (what they said and why it could matter for markets). Do not round up several remarks into one item.
 - If nothing they said is market-significant, return items: [] and summary exactly "None found". Do not stretch gossip, campaign color, or coverage that is merely about them.
-- quote: a short attributed quote of that chosen post/statement when the text is available; otherwise return null.
+- quote: copied word for word from the chosen post, or from words inside quotation marks in the chosen headline. Never use a headline's own wording as a quote. Otherwise return null.
 - sourceIndex: the [n] index of the chosen post/headline.
 - marketImpact: rate how likely the remark is to move a specific stock, sector, crypto, rates, or the broad market:
   - high: direct policy, tariff, rate, regulation, earnings, guidance, deal, product, or capital-spending news
@@ -345,6 +363,7 @@ export function normalizeCore(
   });
 
   const people = PEOPLE.flatMap((person) => {
+    const sources = personSources(bundle, person);
     const found = object.people.find((p) => p.id === person.id);
     const rawItems =
       found?.items && found.items.length > 0
@@ -366,13 +385,10 @@ export function normalizeCore(
         if (!isMaterialPersonSummary(summary)) return [];
         // Gossip, crime, sports and culture-war remarks are scored low/none and dropped.
         if (item.marketImpact && !SHOWN_IMPACT.has(item.marketImpact)) return [];
-        const source = resolveSource(
-          bundle.people[person.id],
-          item.sourceIndex,
-        );
+        const source = resolveSource(sources, item.sourceIndex);
         if (!source.sourceUrl) return [];
         const next: PersonItem = { summary };
-        const quote = item.quote?.trim();
+        const quote = verifiedQuote(item.quote, sources[item.sourceIndex!]);
         if (quote) next.quote = quote;
         if (source.sourceUrl) next.sourceUrl = source.sourceUrl;
         if (source.sourceName) next.sourceName = source.sourceName;
@@ -440,10 +456,12 @@ export async function generateDailyBrief(
   const model = getModel();
 
   const [coreResult, trends, whales, valuation] = await Promise.all([
-    generateCoreBrief(bundle, model).catch((error) => {
-      console.warn("brief: AI summary failed; using source headlines", error);
-      return { object: fallbackCoreBrief(bundle) };
-    }),
+    generateCoreBrief(bundle, model)
+      .then(({ object }) => ({ object, failed: false }))
+      .catch((error) => {
+        console.warn("brief: AI summary failed; using source headlines", error);
+        return { object: fallbackCoreBrief(bundle), failed: true };
+      }),
     buildBriefTrends(bundle),
     buildWhaleBrief(bundle.whales),
     annotateValuation(bundle.valuation ?? []),
@@ -474,6 +492,9 @@ export async function generateDailyBrief(
     hasPreviousBrief: Boolean(previous),
     tickers: core.tickers,
     people: core.people,
+    peopleUnavailable: PEOPLE.filter(
+      (person) => coreResult.failed || bundle.feedErrors?.[person.id],
+    ).map((person) => person.id),
     earningsCalendar: mapEarningsCalendar(bundle),
     earningsUnavailable: bundle.earningsFailed ?? [],
   };

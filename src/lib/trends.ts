@@ -46,6 +46,7 @@ const localItemsSchema = z.object({
         z.object({
           id: z.string(),
           titleEn: z.string(),
+          newsTitleEn: z.string().nullable(),
           descriptionEn: z.string(),
         }),
       ),
@@ -154,7 +155,8 @@ For each country region:
 - Choose the ${LOCAL_ITEM_COUNT} most important trends (news, civic, markets, culture, or widely discussed events). Skip leftover sports or trivial celebrity noise when better options exist.
 - Return exactly those items, most important first.
 - titleEn: English search-query translation; keep globally known proper nouns in Latin script.
-- descriptionEn: 1–2 English sentences — what the topic is and why it is rising. Ground claims only in the provided title, traffic, and news headline. Do not invent facts. If there is no news headline and the title alone does not explain the topic, return an empty string — never pad with search counts, "significant public interest", or "the reason is not specified".
+- newsTitleEn: literal English translation of that item's news headline; null when there is no headline.
+- descriptionEn: 1–2 English sentences — what the topic is and why it is rising. Ground claims only in the provided title, traffic, and news headline. The headline is a search match: ignore it if it is about something else. Do not invent facts. If there is no news headline and the title alone does not explain the topic, return an empty string — never pad with search counts, "significant public interest", or "the reason is not specified".
 
 CRITICAL language rules:
 - Output MUST be entirely in English.
@@ -189,6 +191,7 @@ ${regionJobs
         ids.push(id);
         enrichments.set(id, {
           titleEn: item.titleEn.trim() || id,
+          newsTitleEn: item.newsTitleEn?.trim() || undefined,
           descriptionEn: meaningfulTrendDescription(item.descriptionEn),
         });
       }
@@ -229,10 +232,10 @@ function toBriefItem(
   enrichment?: Enrichment,
 ): BriefTrendItem {
   const titleEn = enrichment?.titleEn?.trim() || item.title;
-  let newsTitleEn = enrichment?.newsTitleEn?.trim();
-  if (!newsTitleEn && item.newsTitle && !looksNonEnglish(item.newsTitle)) {
-    newsTitleEn = item.newsTitle;
-  }
+  // An original English headline is exact; use the model only for other languages.
+  const newsTitleEn = [item.newsTitle, item.newsTitle && enrichment?.newsTitleEn?.trim()].find(
+    (title) => title && !looksNonEnglish(title),
+  );
 
   return {
     rank,
@@ -243,7 +246,7 @@ function toBriefItem(
     newsTitle: item.newsTitle,
     newsTitleEn,
     newsUrl: item.newsUrl,
-    newsSource: item.newsSource,
+    newsSource: item.newsSource && !looksNonEnglish(item.newsSource) ? item.newsSource : undefined,
   };
 }
 

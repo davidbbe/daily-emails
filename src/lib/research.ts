@@ -17,7 +17,7 @@ import {
 } from "@/lib/gcp-billing";
 import {
   PEOPLE,
-  PERSON_NEWS_LIMIT,
+  PERSON_NEWS_POOL,
   TICKERS,
   TREND_REGIONS,
   personSocial,
@@ -25,11 +25,12 @@ import {
   type TrendRegionId,
 } from "@/lib/config";
 import { fetchSocialPosts } from "@/lib/social-posts";
+import { looksNonEnglish } from "@/lib/trends";
 import {
   collectEarningsCalendar,
   type EarningsDates,
 } from "@/lib/earnings";
-import { collectRedditTops, type RedditSubFeed } from "@/lib/reddit";
+import { collectRedditTops, unavailableRedditFeeds, type RedditSubFeed } from "@/lib/reddit";
 import {
   collectSentiment,
   type SentimentReport,
@@ -92,8 +93,10 @@ export type ResearchBundle = {
   valuation: TickerValuation[];
 };
 
-const parser = new Parser({
+const parser = new Parser<object, { source?: string }>({
   timeout: 15000,
+  // rss-parser drops <source>, which holds the publisher name, unless it is requested.
+  customFields: { item: ["source"] },
   headers: {
     "User-Agent": "daily-emails-brief/1.0",
   },
@@ -102,9 +105,20 @@ const parser = new Parser({
 /** Google Trends Trending Now category id for Sports */
 const SPORTS_CATEGORY_ID = categories.sports;
 
-function googleNewsRssUrl(query: string) {
-  const q = encodeURIComponent(query);
-  return `https://news.google.com/rss/search?q=${q}&hl=en-US&gl=US&ceid=US:en`;
+const NEWS_EDITIONS = {
+  US: "hl=en-US&gl=US&ceid=US:en",
+  TH: "hl=th&gl=TH&ceid=TH:th",
+} as const;
+type NewsEdition = keyof typeof NEWS_EDITIONS;
+
+function googleNewsRssUrl(query: string, edition: NewsEdition) {
+  return `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&${NEWS_EDITIONS[edition]}`;
+}
+
+/** Google News titles end with " - Publisher"; the publisher is shown separately. */
+function withoutPublisher(title: string, publisher: string | undefined) {
+  const suffix = ` - ${publisher}`;
+  return publisher && title.endsWith(suffix) ? title.slice(0, -suffix.length).trim() : title;
 }
 
 function isWithinHours(date: Date, hours: number) {
@@ -161,6 +175,32 @@ async function attachNews(
     return {};
   }
 }
+
+const QUERY_STOPWORDS = new Set(["the", "and", "for", "what", "how", "why", "who", "when", "new"]);
+
+/** At least half of the query's words appear in the headline. Scripts without word spaces are not checked. */
+export function headlineMatchesTrend(query: string, headline: string): boolean {
+  const words = (query.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [])
+    .filter((word) => !QUERY_STOPWORDS.has(word))
+    .map((word) => (word.length > 3 ? word.replace(/s$/, "") : word));
+  if (words.length === 0) return true;
+  const title = headline.toLowerCase();
+  return words.filter((word) => title.includes(word)).length * 2 >= words.length;
+}
+
+/** The trends page lists no usable headlines, so search Google News for the query. */
+export async function searchTrendNews(query: string, geo: string): Promise<TrendNewsFields> {
+  try {
+    const stories = await fetchRecentNews(`${query} when:1d`, 24, 5, geo === "TH" ? "TH" : "US");
+    const story = stories.find((item) => headlineMatchesTrend(query, item.title));
+    return story ? { newsTitle: story.title, newsUrl: story.link, newsSource: story.source } : {};
+  } catch (error) {
+    console.warn(`trends: news search failed for "${query}"`, error);
+    return {};
+  }
+}
+
+const TREND_NEWS_BUDGET_MS = 20_000;
 
 const TRENDS_PAGE_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -304,7 +344,12 @@ async function fetchTrendRss(geo: string) {
  * that in Nov 2026). The public trends page still embeds the full list,
  * including categories, and RSS is the last resort.
  */
-async function fetchCountryTrends(geo: string, limit = 10): Promise<TrendItem[]> {
+async function fetchCountryTrends(
+  geo: string,
+  limit: number,
+  /** Ticker and people feeds share Google News' rate limit and go first. */
+  coreFeeds: Promise<unknown>,
+): Promise<TrendItem[]> {
   const fetchLimit = Math.max(limit * 2, limit);
   let selected: TrendingNowItem[] = [];
   let source: "batch" | "page" | "rss" = "batch";
@@ -361,13 +406,21 @@ async function fetchCountryTrends(geo: string, limit = 10): Promise<TrendItem[]>
     console.warn(`trends: geo=${geo} used the public trends page (${selected.length} items)`);
   }
 
+  await coreFeeds;
+  // Headlines are optional: a slow news search must not hold up the digest.
+  const budget = AbortSignal.timeout(TREND_NEWS_BUDGET_MS);
+  const withinBudget = (search: Promise<TrendNewsFields>) =>
+    Promise.race([
+      search,
+      new Promise<TrendNewsFields>((resolve) => budget.addEventListener("abort", () => resolve({}), { once: true })),
+    ]);
   const newsFields = await Promise.all(
     selected.map(async (item) => {
       if (source === "batch") {
         const resolved = await attachNews(item, geo);
         if (resolved.newsTitle) return resolved;
       }
-      return rssNews.get(normalizeTrendTitle(item.query)) ?? {};
+      return rssNews.get(normalizeTrendTitle(item.query)) ?? withinBudget(searchTrendNews(item.query, geo));
     }),
   );
 
@@ -384,12 +437,47 @@ async function fetchCountryTrends(geo: string, limit = 10): Promise<TrendItem[]>
   });
 }
 
+/** Google News answers bursts with HTTP 429, so its requests share a few slots, first come first served. */
+const NEWS_SLOTS = 3;
+const NEWS_RETRY_MS = [2000, 5000];
+let newsActive = 0;
+const newsQueue: Array<() => void> = [];
+
+async function withNewsSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (newsActive >= NEWS_SLOTS) await new Promise<void>((resolve) => newsQueue.push(resolve));
+  else newsActive += 1;
+  try {
+    return await task();
+  } finally {
+    // Hand the slot to the next waiter, or free it.
+    const next = newsQueue.shift();
+    if (next) next();
+    else newsActive -= 1;
+  }
+}
+
+function fetchNewsFeed(url: string) {
+  return withNewsSlot(async () => {
+    for (const wait of NEWS_RETRY_MS) {
+      try {
+        return await parser.parseURL(url);
+      } catch (error) {
+        if (!(error instanceof Error && /\b429\b/.test(error.message))) throw error;
+        // Waiting inside the slot also slows the requests behind this one.
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+    }
+    return parser.parseURL(url);
+  });
+}
+
 export async function fetchRecentNews(
   query: string,
   hours = 24,
   maxItems = 8,
+  edition: NewsEdition = "US",
 ): Promise<NewsItem[]> {
-  const feed = await parser.parseURL(googleNewsRssUrl(query));
+  const feed = await fetchNewsFeed(googleNewsRssUrl(query, edition));
   const items: NewsItem[] = [];
 
   for (const item of feed.items) {
@@ -401,11 +489,13 @@ export async function fetchRecentNews(
     const date = new Date(published);
     if (Number.isNaN(date.getTime()) || !isWithinHours(date, hours)) continue;
 
+    const source = item.source?.trim() || item.creator || undefined;
     items.push({
-      title: item.title,
+      title: withoutPublisher(item.title, source),
       link: item.link,
       publishedAt: date.toISOString(),
-      source: item.source?.name || item.creator || undefined,
+      // The digest is English only; links fall back to a plain "Source" label.
+      source: source && !looksNonEnglish(source) ? source : undefined,
     });
   }
 
@@ -414,7 +504,8 @@ export async function fetchRecentNews(
 
 export async function fetchPersonNews(query: string, hours = 24) {
   // when:1d ranks last-day stories so high-volume names aren't drowned out.
-  return fetchRecentNews(`${query} when:1d`, hours, PERSON_NEWS_LIMIT);
+  // The brief keeps only headlines where the person is the speaker, so start from a wide pool.
+  return fetchRecentNews(`${query} when:1d`, hours, PERSON_NEWS_POOL);
 }
 
 export async function collectPersonFeed(
@@ -470,21 +561,22 @@ export async function collectNewsFeeds(hours = 24) {
 
 export async function collectResearch(hours = 24): Promise<ResearchBundle> {
   const trends = {} as Record<TrendRegionId, TrendItem[]>;
+  const newsFeeds = collectNewsFeeds(hours);
   const [news, earnings, reddit, , sites, sentiment, insiders, whales, valuation, gcpBilling] =
     await Promise.all([
-    collectNewsFeeds(hours),
+    newsFeeds,
     collectEarningsCalendar().catch((error) => {
       console.warn("earnings fetch failed", error);
       return { events: [] as EarningsDates[], failed: TICKERS.filter((t) => t.earningsSymbol).map((t) => t.id) };
     }),
     collectRedditTops().catch((error) => {
       console.warn("reddit fetch failed", error);
-      return [] as RedditSubFeed[];
+      return unavailableRedditFeeds();
     }),
     Promise.all(
       TREND_REGIONS.map(async (region) => {
         try {
-          trends[region.id] = await fetchCountryTrends(region.geo, region.limit);
+          trends[region.id] = await fetchCountryTrends(region.geo, region.limit, newsFeeds);
         } catch (error) {
           console.warn(`trends fetch failed for ${region.id}`, error);
           trends[region.id] = [];

@@ -28,5 +28,13 @@ test("markets page renders a saved brief without provider requests or storage wr
   assert.equal(metadata.referrer, "no-referrer");
   const { readFile } = await import("node:fs/promises");
   assert.equal(await readFile(path.join(directory, ".data/markets-latest.json"), "utf8"), payload);
+
+  // Failed sources are explained in plain words, without raw error text.
+  const failed = { ...JSON.parse(payload), insiders: { ...brief.insiders, error: "HTTP 503 raw" }, whales: { ...brief.whales, error: "HTTP 500 raw" } };
+  await writeFile(path.join(directory, ".data/markets-latest.json"), JSON.stringify(failed));
+  const failedHtml = renderToStaticMarkup(await MarketsPage({ params: Promise.resolve({ token: "dev-markets-secret" }) }));
+  assert.match(failedHtml, /Insider filings could not be checked today/);
+  assert.match(failedHtml, /13F holdings could not be loaded today/);
+  assert.doesNotMatch(failedHtml, /HTTP 50\d raw/);
   await assert.rejects(MarketsPage({ params: Promise.resolve({ token: "wrong" }) }), /404/);
 });

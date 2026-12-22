@@ -89,15 +89,25 @@ export function normalizeStockTicker(ticker: string) {
   return ticker.trim().toUpperCase().replace(/[-/]/g, ".");
 }
 
-function parseCompanyList(
+/** Rows as records. Since Dec 2026 the site sends `{ columns, rows }`; before that, a list of records. */
+function stockRows(stockData: unknown): Record<string, unknown>[] {
+  if (Array.isArray(stockData)) return stockData.filter(isRecord);
+  if (!isRecord(stockData)) return [];
+  const { columns, rows } = stockData;
+  if (!Array.isArray(columns) || !Array.isArray(rows)) return [];
+  return rows
+    .filter((row) => Array.isArray(row))
+    .map((row) => Object.fromEntries(columns.map((column, index) => [String(column), row[index]])));
+}
+
+export function parseCompanyList(
   payload: SvelteKitPayload,
   tier: LargeCompanyTier,
 ): LargeCompany[] {
-  const root = resolvedRoots(payload).find((item) => Array.isArray(item.stockData));
-  if (!root || !Array.isArray(root.stockData)) return [];
+  const root = resolvedRoots(payload).find((item) => stockRows(item.stockData).length > 0);
+  if (!root) return [];
 
-  return root.stockData.flatMap((item) => {
-    if (!isRecord(item)) return [];
+  return stockRows(root.stockData).flatMap((item) => {
     const ticker = text(item.s);
     const name = text(item.n);
     if (!ticker || !name) return [];
@@ -149,7 +159,11 @@ export async function fetchLargeCompanyUniverse() {
       console.warn("stock universe: list fetch failed", result.reason);
       continue;
     }
-    for (const company of parseCompanyList(result.value.payload, result.value.tier)) {
+    const parsed = parseCompanyList(result.value.payload, result.value.tier);
+    if (parsed.length === 0) {
+      console.warn(`stock universe: no companies parsed from a ${result.value.tier} list; the page format may have changed`);
+    }
+    for (const company of parsed) {
       mergeCompany(companies, company);
     }
   }

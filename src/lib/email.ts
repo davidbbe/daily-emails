@@ -60,6 +60,29 @@ function renderUnavailableSection(title: string, detail: string, reportsUrl?: st
   </td></tr>`;
 }
 
+/** One-line notice inside a digest section, so an outage never reads as a quiet day. */
+function unavailableNotice(detail: string) {
+  return `<tr><td style="padding:0 0 12px 0;">
+    <div style="padding:11px 16px;background:#fffbeb;border:1px solid #fde68a;border-radius:12px;color:#92400e;font-size:13px;line-height:1.5;">${escapeHtml(detail)}</div>
+  </td></tr>`;
+}
+
+function peopleNotice(brief: DailyBrief) {
+  const names = PEOPLE.filter((person) => brief.peopleUnavailable?.includes(person.id)).map((person) => person.name);
+  if (names.length === 0) return "";
+  if (names.length === PEOPLE.length) return "Speeches and announcements could not be checked today.";
+  return `Could not be checked today: ${names.join(", ")}.`;
+}
+
+function redditNotice(feeds: RedditSubFeed[]) {
+  const failed = feeds.filter((feed) => feed.unavailable);
+  if (failed.length === 0) return "";
+  if (failed.length === feeds.length) return "Reddit posts are unavailable today; the source could not be reached.";
+  return `Unavailable today: ${failed.map((feed) => feed.label).join(", ")}.`;
+}
+
+const TRENDS_UNAVAILABLE = "Google Trends could not be reached today.";
+
 function briefWindowLabel(brief: DailyBrief) {
   return `Past ${brief.windowHours} hours`;
 }
@@ -131,8 +154,15 @@ function trendDisplayTitle(item: BriefTrendItem) {
   return escapeHtml(en || original);
 }
 
-function trendNewsLine(item: BriefTrendItem) {
+/** English headline, or a plain link label when the translation is missing. */
+function trendHeadline(item: BriefTrendItem) {
   const headline = (item.newsTitleEn || item.newsTitle || "").trim();
+  if (!looksNonEnglish(headline)) return headline;
+  return item.newsUrl ? "Related story" : "";
+}
+
+function trendNewsLine(item: BriefTrendItem) {
+  const headline = trendHeadline(item);
   if (!headline) return "";
   const source = item.newsSource ? `${escapeHtml(item.newsSource)} — ` : "";
   const text = `${source}${escapeHtml(headline)}`;
@@ -151,7 +181,7 @@ export function splitTrendItems(items: BriefTrendItem[]) {
   const withContext: BriefTrendItem[] = [];
   const bare: BriefTrendItem[] = [];
   for (const item of items) {
-    const hasContext = Boolean(item.descriptionEn?.trim() || (item.newsTitleEn || item.newsTitle || "").trim());
+    const hasContext = Boolean(item.descriptionEn?.trim() || trendHeadline(item));
     (hasContext ? withContext : bare).push(item);
   }
   return { withContext, bare };
@@ -208,7 +238,7 @@ function renderFullTrendSection(region: {
   const { withContext, bare } = splitTrendItems(region.items);
   const body =
     region.items.length === 0
-      ? `<tr><td style="padding:8px 0;font-size:14px;color:#94a3b8;font-style:italic;">No trends available.</td></tr>`
+      ? `<tr><td style="padding:8px 0;font-size:14px;color:#94a3b8;font-style:italic;">Trends unavailable today.</td></tr>`
       : `${renderTrendRows(withContext)}${renderBareTrends(bare, withContext.length > 0)}`;
   return `
       <tr>
@@ -300,7 +330,11 @@ function renderRedditSubCard(feed: RedditSubFeed) {
 }
 
 function renderRedditSection(feeds: RedditSubFeed[]) {
-  return feeds.filter((feed) => feed.posts.length > 0).map(renderRedditSubCard).join("");
+  const notice = redditNotice(feeds);
+  return (
+    feeds.filter((feed) => feed.posts.length > 0).map(renderRedditSubCard).join("") +
+    (notice ? unavailableNotice(notice) : "")
+  );
 }
 
 function deltaColor(delta: number | null) {
@@ -1029,7 +1063,8 @@ export function renderBriefHtml(brief: DailyBrief) {
     );
   }
 
-  const peopleCard = renderPeopleCard(brief);
+  const peopleMissing = peopleNotice(brief);
+  const peopleCard = renderPeopleCard(brief) + (peopleMissing ? unavailableNotice(peopleMissing) : "");
   const regions = brief.trends?.regions ?? [];
   const trendSections = ["us", "thailand"]
     .map((id) => regions.find((r) => r.id === id))
@@ -1049,6 +1084,11 @@ export function renderBriefHtml(brief: DailyBrief) {
       : "";
   const hasTrends =
     regions.some((region) => region.items.length > 0) || (brief.trends?.crossRegion?.length ?? 0) > 0;
+  const trendsHtml = hasTrends
+    ? `${trendSections}${crossRegion}`
+    : regions.length > 0
+      ? unavailableNotice(TRENDS_UNAVAILABLE)
+      : "";
   const redditHtml = renderRedditSection(brief.reddit ?? []);
 
   const marketsButton = marketsUrl
@@ -1103,9 +1143,9 @@ export function renderBriefHtml(brief: DailyBrief) {
 
             ${peopleCard ? `${sectionLabel("Speeches &amp; announcements", { first: true })}${peopleCard}` : ""}
 
-            ${hasTrends ? `${sectionLabel("Web trends", { first: !peopleCard })}${trendSections}${crossRegion}` : ""}
+            ${trendsHtml ? `${sectionLabel("Web trends", { first: !peopleCard })}${trendsHtml}` : ""}
 
-            ${redditHtml ? `${sectionLabel("Reddit", { first: !peopleCard && !hasTrends })}${redditHtml}` : ""}
+            ${redditHtml ? `${sectionLabel("Reddit", { first: !peopleCard && !trendsHtml })}${redditHtml}` : ""}
 
             <tr>
               <td style="padding:18px 8px 8px 8px;text-align:center;">
@@ -1143,7 +1183,8 @@ export function renderBriefText(brief: DailyBrief) {
       materialPersonItems(brief.people.find((p) => p.id === person.id)).length >
       0,
   );
-  if (spokenPeople.length > 0) {
+  const peopleMissing = peopleNotice(brief);
+  if (spokenPeople.length > 0 || peopleMissing) {
     lines.push("", "SPEECHES & ANNOUNCEMENTS");
     for (const person of spokenPeople) {
       const section = brief.people.find((p) => p.id === person.id);
@@ -1154,6 +1195,7 @@ export function renderBriefText(brief: DailyBrief) {
         if (item.sourceUrl) lines.push(`  ${item.sourceUrl}`);
       }
     }
+    if (peopleMissing) lines.push("", peopleMissing);
   }
 
   const trendRegions = brief.trends?.regions ?? [];
@@ -1165,7 +1207,7 @@ export function renderBriefText(brief: DailyBrief) {
     for (const region of trendRegions) {
       lines.push("", region.label);
       if (region.items.length === 0) {
-        lines.push("- No trends available.");
+        lines.push("- Trends unavailable today.");
         continue;
       }
       for (const item of region.items) {
@@ -1182,7 +1224,7 @@ export function renderBriefText(brief: DailyBrief) {
         if (item.descriptionEn?.trim()) {
           lines.push(`  ${item.descriptionEn.trim()}`);
         }
-        const headline = (item.newsTitleEn || item.newsTitle || "").trim();
+        const headline = trendHeadline(item);
         if (headline) {
           const source = item.newsSource ? `${item.newsSource} — ` : "";
           const url = item.newsUrl ? ` (${item.newsUrl})` : "";
@@ -1196,10 +1238,13 @@ export function renderBriefText(brief: DailyBrief) {
         `Also rising in 2+ regions: ${brief.trends.crossRegion.join(" · ")}`,
       );
     }
+  } else if (trendRegions.length > 0) {
+    lines.push("", "WEB TRENDS", TRENDS_UNAVAILABLE);
   }
 
   const redditFeeds = (brief.reddit ?? []).filter((feed) => feed.posts.length > 0);
-  if (redditFeeds.length > 0) {
+  const redditMissing = redditNotice(brief.reddit ?? []);
+  if (redditFeeds.length > 0 || redditMissing) {
     lines.push("", "REDDIT");
     for (const feed of redditFeeds) {
       lines.push("", `${feed.label} (${redditWindowLabel(feed.window)})`);
@@ -1208,6 +1253,7 @@ export function renderBriefText(brief: DailyBrief) {
         lines.push(`   ${post.permalink}`);
       }
     }
+    if (redditMissing) lines.push("", redditMissing);
   }
 
   return lines.join("\n");

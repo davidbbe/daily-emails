@@ -740,7 +740,7 @@ function InsiderTradesSection({ insiders, index }: { insiders?: InsiderBrief; in
       return (
         <section className="mb-12">
           <SectionHeading index={index} title="Insider buying" />
-          <p className="italic text-slate-400">{insiders.error}</p>
+          <p className="italic text-slate-400">Insider filings could not be checked today.</p>
         </section>
       );
     }
@@ -934,7 +934,15 @@ function WhaleWatchSection({ whales, index }: { whales?: WhaleBrief; index: numb
     Boolean(whales.briefing?.trim()) ||
     whales.clusteredBuys.length > 0 ||
     notableBuys.length > 0;
-  if (!hasBody) return null;
+  if (!hasBody) {
+    if (!whales.error) return null;
+    return (
+      <section className="mb-12">
+        <SectionHeading index={index} title="Superinvestor 13Fs" />
+        <p className="italic text-slate-400">13F holdings could not be loaded today.</p>
+      </section>
+    );
+  }
 
   const filingNote =
     whales.filingsSoFar != null && whales.filingsTotal != null

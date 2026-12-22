@@ -521,6 +521,7 @@ export async function collectInsiderTrades(): Promise<InsiderBrief> {
     ]);
     const parsed = [...parseTrades(buyHtml), ...parseTrades(sellHtml)];
     if (parsed.length === 0) {
+      console.warn("openinsider: no trades parsed; the page format may have changed");
       return emptyInsiderBrief("OpenInsider tables could not be parsed");
     }
 
