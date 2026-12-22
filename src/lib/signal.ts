@@ -6,7 +6,7 @@ const OPINION =
 
 /** Third-party views, chart patterns and unconfirmed reports: worth watching, but not settled company news. */
 const COMMENTARY =
-  /\banalysts? (?!(?:estimate|expectation|forecast|consensus|view)s?\b)(?:\w+ ){0,2}?(?:warn|say|predict|see|expect|turn|slash|raise|cut|lift|boost)|\bprice targets?\b|\b(?:up|down)grade[ds]?\b|\b(?:death|golden) cross\b|\breportedly\b|\brumou?r|\bin talks\b/i;
+  /\banalysts? (?!(?:estimate|expectation|forecast|consensus|view)s?\b)(?:\w+ ){0,2}?(?:warn|say|predict|see|expect|turn|slash|raise|cut|lift|boost)|\b(?:price|stock|share) targets?\b|\b(?:buy|sell|hold|neutral|overweight|underweight|outperform) rating\b|\b(?:best idea|top pick)s?\b|\binitiates? (?:coverage|with|at)\b|\b(?:up|down)grade[ds]?\b|\b(?:death|golden) cross\b|\breportedly\b|\brumou?r|\bin talks\b/i;
 
 const MOVE_VERBS =
   "jump(?:s|ed)|surg(?:es|ed)|soar(?:s|ed)|rall(?:ies|ied)|gain(?:s|ed)|climb(?:s|ed)|rises|rose|up(?! to)|fell|falls|drop(?:s|ped)|plung(?:es|ed)|sank|sinks|slides|slid|tumbl(?:es|ed)|down(?! to)|lost|loses|crash(?:es|ed)";

@@ -67,6 +67,15 @@ export const TICKERS = [
 
 export type TickerConfig = (typeof TICKERS)[number];
 
+/** How headlines refer to a ticker: its symbol and company name, e.g. ["TSLA", "Tesla"]. */
+export function tickerNames(ticker: TickerConfig): string[] {
+  return [ticker.id, ticker.label.split(" (")[0]];
+}
+
+/** Ticker headlines fetched before duplicates are removed, and kept after. */
+export const TICKER_NEWS_POOL = 40;
+export const TICKER_NEWS_LIMIT = 8;
+
 /**
  * Sector / theme ETFs on the markets page.
  * Ordered as comparison pairs: thematic tech, then rate-sensitive, then risk-on/off.

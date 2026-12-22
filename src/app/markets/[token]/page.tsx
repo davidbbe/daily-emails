@@ -5,7 +5,7 @@ import { SvgMarkup } from "@/components/SvgMarkup";
 import { TradingViewChart } from "@/components/TradingViewChart";
 import type { BriefBullet, EarningsEvent } from "@/lib/brief";
 import { SECTORS, TICKERS, type SectorConfig } from "@/lib/config";
-import { formatHumanDate, formatRelativeDay, formatTitleDate } from "@/lib/dates";
+import { formatHumanDate, formatRelativeDay } from "@/lib/dates";
 import {
   buildFearGreedGaugeSvg,
   gaugeScoreFromMeter,
@@ -1146,7 +1146,7 @@ export default async function MarketsPage({
               Daily markets brief
             </p>
             <h1 className="mt-2 text-3xl font-semibold tracking-[-0.045em] sm:text-4xl">
-              {formatTitleDate(brief.generatedAt)}
+              {formatHumanDate(brief.generatedAt, { withTime: false })}
             </h1>
           </div>
           <nav className="flex flex-wrap gap-2 font-mono text-[10px] uppercase tracking-[0.1em]">

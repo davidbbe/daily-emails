@@ -31,6 +31,9 @@ test("signal labels are corrected when the headline contradicts them", () => {
   assert.equal(checkedFlag("Actionable", "MU Stock Flashes Death Cross After 2026 Rally: Analyst Warns of a Potential 40% Drop in Micron Shares", micron), "Watch");
   assert.equal(checkedFlag("Actionable", "Analysts Slash Nvidia Price Targets and Turn Bullish on Broadcom", ["AVGO", "Broadcom"]), "Watch");
   assert.equal(checkedFlag("Actionable", "Broadcom Is Reportedly Co-Signing OpenAI’s Chip Bill", ["AVGO", "Broadcom"]), "Watch");
+  for (const headline of ["Citi Trims Its Microsoft Stock Target to $650 and Stays a Buyer", "SpaceX (Space Exploration Technologies) : Buy rating from Jefferies", "RBC Names Meta a 2027 Best Idea as Meta Stock Rises 3%"]) {
+    assert.equal(checkedFlag("Actionable", headline, ["X"]), "Watch");
+  }
   assert.equal(checkedFlag("Actionable", undefined, tesla), "Watch");
   // Real company news keeps its label, including results that mention analysts.
   for (const headline of ["Micron beats analyst estimates and raises guidance", "Micron tops analysts' expectations", "Micron tops analyst expectations", "Micron signs $2 billion supply deal", "Micron stock jumps 9% after earnings beat"]) {

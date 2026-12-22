@@ -1,5 +1,5 @@
 import { TICKERS } from "@/lib/config";
-import { formatTitleDate } from "@/lib/dates";
+import { formatHumanDate } from "@/lib/dates";
 import {
   fetchCompanyProfiles,
   fetchLargeCompanyUniverse,
@@ -451,7 +451,7 @@ function latestFilingDay(trades: InsiderTrade[]): string | null {
 
 function windowLabel(usedFallbackDay: boolean, filingDay: string | null) {
   if (usedFallbackDay && filingDay) {
-    return `Latest filing day · ${formatTitleDate(`${filingDay}T16:00:00Z`)}`;
+    return `Latest filing day · ${formatHumanDate(`${filingDay}T16:00:00Z`, { withTime: false })}`;
   }
   return "Filed in the last 24 hours";
 }

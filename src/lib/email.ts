@@ -219,7 +219,8 @@ function renderBareTrends(items: BriefTrendItem[], hasRows: boolean) {
   const list = items
     .map(
       (item) =>
-        `<span style="white-space:nowrap;"><span style="color:#94a3b8;font-weight:700;">${item.rank}</span>&nbsp;${trendDisplayTitle(item)}</span>`,
+        // Long searches may wrap, so they cannot push a phone screen wider.
+        `<span${item.titleEn.length + item.title.length > 60 ? "" : ` style="white-space:nowrap;"`}><span style="color:#94a3b8;font-weight:700;">${item.rank}</span>&nbsp;${trendDisplayTitle(item)}${/\d/.test(item.approxTraffic) ? `&nbsp;<span style="font-size:11px;font-weight:700;color:#0f766e;">${escapeHtml(item.approxTraffic)}</span>` : ""}</span>`,
     )
     .join(`<span style="color:#cbd5e1;"> &nbsp;·&nbsp; </span>`);
   return `<tr>
@@ -458,12 +459,8 @@ function formatBillingRange(startDate: string, endDate: string) {
   const sameMonth =
     start.getUTCMonth() === end.getUTCMonth() &&
     start.getUTCFullYear() === end.getUTCFullYear();
-  const month = start.toLocaleDateString("en-US", {
-    month: "short",
-    timeZone: "UTC",
-  });
   if (sameMonth) {
-    return `${month} ${start.getUTCDate()} – ${end.getUTCDate()}, ${start.getUTCFullYear()}`;
+    return `${start.getUTCDate()} – ${formatHumanDate(endDate, { withTime: false })}`;
   }
   return `${formatHumanDate(startDate, { withTime: false })} – ${formatHumanDate(endDate, { withTime: false })}`;
 }
@@ -697,6 +694,21 @@ function usageWatchSummary(usage: UsageReport) {
     : `All tracked quotas with a cap are under ${usage.thresholdPercent}% of their limits.`;
 }
 
+/**
+ * One short line for a quota alert: the amounts, the period, and when a cached reading was
+ * taken. The full reporting window stays in the plain-text usage sections.
+ */
+export function usageWatchDetail(m: UsageMetric) {
+  const notes = formatHumanDatesInText(m.detail).split(/ · |; /);
+  // "1,362 / 2,000 ops" rather than naming the unit twice.
+  const used = m.unit === "USD" || m.unit === "bytes" ? formatMetricUsed(m) : m.used.toLocaleString("en-US");
+  return [
+    `${used} / ${formatMetricLimit(m)}${m.limitBasis === "budget" ? " budget" : ""}`,
+    notes.some((note) => /^rolling last 30 days/i.test(note)) ? "last 30 days" : "",
+    ...notes.filter((note) => /^(?:resets |cached |from last successful sync|live refresh failed)/i.test(note)),
+  ].filter(Boolean).join(" · ");
+}
+
 function renderUsageWatch(usage: UsageReport) {
   if (usage.watch.length === 0) {
     const incomplete = usage.metrics.length === 0 || usage.metrics.some((m) => !m.available || m.limitBasis === "unknown" || m.id === "ai-gateway" && m.limitBasis === "snapshot");
@@ -718,7 +730,7 @@ function renderUsageWatch(usage: UsageReport) {
       return `<tr>
         <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;vertical-align:top;">
           <div style="font-size:14px;font-weight:600;color:#0f172a;">${escapeHtml(m.label)}</div>
-          <div style="margin-top:2px;font-size:13px;color:#475569;">${escapeHtml(formatHumanDatesInText(m.detail))}</div>
+          <div style="margin-top:2px;font-size:13px;color:#475569;">${escapeHtml(usageWatchDetail(m))}</div>
         </td>
         <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;vertical-align:top;text-align:right;white-space:nowrap;">
           <span style="font-size:16px;font-weight:700;color:${color};">${m.percent}%</span>
@@ -1480,9 +1492,8 @@ export function renderOperationsText(report: OperationsReport) {
   } else {
     for (const m of usage.watch) {
       lines.push(
-        `- ${m.label}: ${m.percent}% (${formatMetricUsed(m)} / ${formatMetricLimit(m)})`,
+        `- ${m.label}: ${m.percent}% · ${usageWatchDetail(m)}`,
       );
-      lines.push(`  ${formatHumanDatesInText(m.detail)}`);
     }
   }
 

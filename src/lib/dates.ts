@@ -1,18 +1,5 @@
 const EASTERN = "America/New_York";
 
-/** Title date like "Aug 15, 2026". */
-export function formatTitleDate(value: string | Date) {
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value);
-
-  return date.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-}
-
 export function calendarDayInZone(date: Date, timeZone = EASTERN) {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone,
@@ -57,7 +44,7 @@ export function formatRelativeDay(value: string, now = new Date()) {
   const day = isoDay(value);
   if (!day) {
     const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? value : formatTitleDate(parsed);
+    return Number.isNaN(parsed.getTime()) ? value : formatHumanDate(parsed, { withTime: false });
   }
 
   const today = calendarDayInZone(now);
@@ -71,13 +58,13 @@ export function formatRelativeDay(value: string, now = new Date()) {
 
   const date = new Date(`${day}T16:00:00Z`);
   if (day.slice(0, 4) === today.slice(0, 4)) {
-    return date.toLocaleDateString("en-US", {
+    return date.toLocaleDateString("en-GB", {
       month: "short",
       day: "numeric",
       timeZone: "UTC",
     });
   }
-  return formatTitleDate(date);
+  return formatHumanDate(date, { withTime: false });
 }
 
 /** Human-readable UTC date for email / usage copy (e.g. "26 Jul 2026, 16:51 UTC"). */

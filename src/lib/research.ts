@@ -18,12 +18,16 @@ import {
 import {
   PEOPLE,
   PERSON_NEWS_POOL,
+  TICKER_NEWS_LIMIT,
+  TICKER_NEWS_POOL,
   TICKERS,
   TREND_REGIONS,
   personSocial,
+  tickerNames,
   type PersonConfig,
   type TrendRegionId,
 } from "@/lib/config";
+import { uniqueStories } from "@/lib/dedupe";
 import { fetchSocialPosts } from "@/lib/social-posts";
 import { looksNonEnglish } from "@/lib/trends";
 import {
@@ -134,6 +138,16 @@ export function parseTrafficScore(approxTraffic: string): number {
   if (!match) return 0;
   const multiplier = { K: 1e3, M: 1e6, B: 1e9 }[match[2]?.toUpperCase() ?? ""] ?? 1;
   return Number(match[1]) * multiplier;
+}
+
+/** Search volume the way Google shows it: "100000+" becomes "100K+". Unreadable labels are kept. */
+export function compactTraffic(label: string | null | undefined): string {
+  const text = label?.trim() || "—";
+  const count = parseTrafficScore(text);
+  if (count < 1000) return text;
+  const [size, unit] = count >= 1e9 ? [1e9, "B"] : count >= 1e6 ? [1e6, "M"] : [1e3, "K"];
+  // Round down: "+" promises at least this many searches.
+  return `${Math.floor((count / size) * 10) / 10}${unit}${text.endsWith("+") ? "+" : ""}`;
 }
 
 function trafficScoreFromItem(item: TrendingNowItem): number {
@@ -425,7 +439,7 @@ async function fetchCountryTrends(
   );
 
   return selected.map((item, index) => {
-    const approxTraffic = item.search_volume_label || "—";
+    const approxTraffic = compactTraffic(item.search_volume_label);
     const publishedAt = item.started_at ?? undefined;
     return {
       title: item.query,
@@ -528,6 +542,9 @@ export async function collectPersonFeed(
 }
 
 /** Isolate feed failures without losing the rest of the watchlist. */
+/** Stock and option quote pages that Google News lists as articles. */
+const QUOTE_PAGE = /\bStock Price, News, Quote\b/i;
+
 export async function collectNewsFeeds(hours = 24) {
   const tickers: Record<string, NewsItem[]> = {};
   const people: Record<string, NewsItem[]> = {};
@@ -535,7 +552,10 @@ export async function collectNewsFeeds(hours = 24) {
   await Promise.all([
     Promise.all(
       TICKERS.map(async (ticker) => {
-        tickers[ticker.id] = await fetchRecentNews(ticker.query, hours).catch(
+        tickers[ticker.id] = await fetchRecentNews(ticker.query, hours, TICKER_NEWS_POOL).then(
+          (items) =>
+            uniqueStories(items.filter((item) => !QUOTE_PAGE.test(item.title)), tickerNames(ticker))
+              .slice(0, TICKER_NEWS_LIMIT),
           (error) => {
             console.warn(`news fetch failed for ${ticker.id}`, error);
             feedErrors[ticker.id] = error instanceof Error ? error.message : "News feed unavailable";

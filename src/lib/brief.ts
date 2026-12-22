@@ -10,6 +10,7 @@ import {
   isOvernightTicker,
   personPickCount,
   personSocial,
+  tickerNames,
 } from "@/lib/config";
 import type { BriefSnapshot } from "@/lib/history";
 import type { SiteAnalytics } from "@/lib/analytics";
@@ -19,6 +20,7 @@ import type { SentimentReport } from "@/lib/sentiment";
 import { buildBriefTrends, type BriefTrends } from "@/lib/trends";
 import { headlineAttributesTo, isOwnPost, verifiedQuote } from "@/lib/attribution";
 import { emptyInsiderBrief, type InsiderBrief } from "@/lib/openinsider";
+import { isSameStory } from "@/lib/dedupe";
 import { checkedFlag } from "@/lib/signal";
 import { annotateValuation, type TickerValuation } from "@/lib/valuation";
 import { buildWhaleBrief, type WhaleBrief } from "@/lib/whale-brief";
@@ -270,6 +272,7 @@ Prefer material news over rumor.
 
 For each ticker:
 - Return 3-5 short bullets (fewer is fine if coverage is thin). Each bullet ≤25 words.
+- One bullet per story. An event, the reports about it, and the stock's reaction to it are ONE story: "Stock wavers after report on X deal", "Company is reportedly backing X" and "Stock rises as company backs X" become a single bullet that says what the company did, with the most factual headline as its source. Before answering, compare your bullets for each ticker and merge any that share the same deal, lawsuit, report, or result. Fewer bullets is better than repeats.
 - Say what happened. Never write that an announcement was "significant" or that something is "in focus" without saying what it was.
 - Tag every bullet with exactly one flag, judged from the headline's facts and not its tone:
   - Actionable: something specific that has already happened or been officially announced to this company or asset: results, guidance, a signed deal, a product launch, a regulator or court decision, an index change
@@ -311,6 +314,23 @@ Names: ${PEOPLE.map((p) => `${p.id}=${p.name}`).join("; ")}.
   return { object: output };
 }
 
+const FLAG_STRENGTH: Record<BulletFlag, number> = { Noise: 0, Watch: 1, Actionable: 2 };
+
+/** One bullet per story, keeping the stronger label when the model wrote a story up twice. */
+function uniqueBullets(bullets: BriefBullet[], names: string[]): BriefBullet[] {
+  const kept: BriefBullet[] = [];
+  for (const bullet of bullets) {
+    const index = kept.findIndex(
+      (other) =>
+        (bullet.sourceUrl !== undefined && other.sourceUrl === bullet.sourceUrl) ||
+        isSameStory(other.text, bullet.text, names),
+    );
+    if (index === -1) kept.push(bullet);
+    else if (FLAG_STRENGTH[bullet.flag] > FLAG_STRENGTH[kept[index].flag]) kept[index] = bullet;
+  }
+  return kept;
+}
+
 export function normalizeCore(
   object: z.infer<typeof coreBriefSchema>,
   bundle: ResearchBundle,
@@ -322,8 +342,8 @@ export function normalizeCore(
     const found = object.tickers.find((t) => t.id === ticker.id);
     const sourceItems = bundle.tickers[ticker.id] ?? [];
     const unavailable = Boolean(bundle.feedErrors?.[ticker.id]);
-    const names = [ticker.id, ticker.label.split(" (")[0]];
-    const bullets = (sourceItems.length > 0 ? found?.bullets ?? [] : [])
+    const names = tickerNames(ticker);
+    const labeled = (sourceItems.length > 0 ? found?.bullets ?? [] : [])
       .map((b) => {
         const text = b.text.trim();
         if (!text) return null;
@@ -334,8 +354,8 @@ export function normalizeCore(
           ...source,
         } satisfies BriefBullet;
       })
-      .filter((b): b is BriefBullet => Boolean(b))
-      .slice(0, 5);
+      .filter((b): b is BriefBullet => Boolean(b));
+    const bullets = uniqueBullets(labeled, names).slice(0, 5);
 
     let whyItMatters = "No recent coverage available.";
     // Empty when there is no real session headline; the page hides empty lines.
