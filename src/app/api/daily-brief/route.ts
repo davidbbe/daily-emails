@@ -7,6 +7,7 @@ import {
   toMarketsBrief,
 } from "@/lib/markets-brief";
 import { collectResearch } from "@/lib/research";
+import { valueStanceFor } from "@/lib/valuation";
 import { USAGE_WATCH_THRESHOLD } from "@/lib/config";
 import { collectUsageReport, type UsageReport } from "@/lib/usage";
 
@@ -155,7 +156,7 @@ export async function GET(request: Request) {
         netDebtEbitda: row.netDebtEbitda ?? null,
         pe5yAvg: row.pe5yAvg ?? null,
         roic: row.roic ?? null,
-        valueStance: row.valueStance ?? null,
+        valueStance: valueStanceFor(row) ?? null,
         valueInvestorNote: row.valueInvestorNote ?? null,
         error: row.error ?? null,
       })),

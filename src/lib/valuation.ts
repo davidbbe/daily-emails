@@ -21,13 +21,34 @@ export type TickerValuation = {
   pe5yAvg?: number;
   /** Return on invested capital as a decimal (0.26 = 26%) */
   roic?: number;
-  /** Cheap / Fair / Rich / Trap from the multiples (LLM). */
-  valueStance?: ValueStance;
-  /** 1–2 sentence value-investor take from the multiples (LLM). */
+  /** 1–2 sentence explanation of the multiples (LLM). The label itself is `valueStanceFor`. */
   valueInvestorNote?: string;
   sourceUrl: string;
   error?: string;
 };
+
+/** Trailing PE this far from the company's own 5-year average counts as Cheap or Rich. */
+export const STANCE_BAND = 0.2;
+const WEAK_ROIC = 0.08;
+const HEAVY_NET_DEBT_EBITDA = 4;
+
+/**
+ * Cheap / Fair / Rich / Trap from fixed rules, so equal numbers always get equal labels.
+ * Compares trailing PE with the company's own 5-year average trailing PE. Undefined when
+ * either is missing: without a history there is nothing to call cheap or rich.
+ */
+export function valueStanceFor(valuation: TickerValuation): ValueStance | undefined {
+  const { pe, pe5yAvg, roic, fcfYield, netDebtEbitda } = valuation;
+  if (pe == null || pe5yAvg == null || pe5yAvg <= 0) return undefined;
+  const ratio = pe / pe5yAvg;
+  if (ratio >= 1 + STANCE_BAND) return "Rich";
+  if (ratio > 1 - STANCE_BAND) return "Fair";
+  const weak =
+    (roic != null && roic < WEAK_ROIC) ||
+    (fcfYield != null && fcfYield <= 0) ||
+    (netDebtEbitda != null && netDebtEbitda > HEAVY_NET_DEBT_EBITDA);
+  return weak ? "Trap" : "Cheap";
+}
 
 export type ValuationMetric = {
   key: string;
@@ -129,7 +150,7 @@ function roundTo(n: number, digits: number) {
   return Math.round(n * factor) / factor;
 }
 
-function formatMultiple(n: number) {
+export function formatMultiple(n: number) {
   const abs = Math.abs(n);
   const digits = abs >= 100 ? 0 : 1;
   return `${n.toFixed(digits)}×`;
@@ -324,11 +345,12 @@ export function valuationMetrics(valuation: TickerValuation): ValuationMetric[] 
 
 export function valuationContextLine(valuation: TickerValuation): string | undefined {
   const parts: string[] = [];
-  if (valuation.forwardPe != null && valuation.pe5yAvg != null) {
+  if (valuation.pe != null) {
     parts.push(
-      `Forward PE ${formatMultiple(valuation.forwardPe)} vs 5y avg ${formatMultiple(valuation.pe5yAvg)}`,
+      `PE ${formatMultiple(valuation.pe)} ${valuation.pe5yAvg != null ? `vs 5y avg ${formatMultiple(valuation.pe5yAvg)}` : "(no 5y average)"}`,
     );
-  } else if (valuation.forwardPe != null) {
+  }
+  if (valuation.forwardPe != null) {
     parts.push(`Forward PE ${formatMultiple(valuation.forwardPe)}`);
   }
   if (valuation.roic != null) {
@@ -341,23 +363,17 @@ const valueNoteSchema = z.object({
   notes: z.array(
     z.object({
       tickerId: z.string(),
-      stance: z.enum(VALUE_STANCES),
       note: z.string(),
     }),
   ),
 });
 
-function parseValueStance(raw: string | undefined): ValueStance | undefined {
-  if (!raw) return undefined;
-  const match = VALUE_STANCES.find(
-    (stance) => stance.toLowerCase() === raw.trim().toLowerCase(),
-  );
-  return match;
-}
-
 function formatValuationForPrompt(row: TickerValuation) {
   const ticker = TICKERS.find((item) => item.id === row.tickerId);
-  const bits = [`${ticker?.label ?? row.tickerId} (id=${row.tickerId})`];
+  const bits = [
+    `${ticker?.label ?? row.tickerId} (id=${row.tickerId})`,
+    `label ${valueStanceFor(row) ?? "none (no 5y average)"}`,
+  ];
   if (row.pe != null) bits.push(`trailing PE ${formatMultiple(row.pe)}`);
   if (row.forwardPe != null) bits.push(`forward PE ${formatMultiple(row.forwardPe)}`);
   if (row.pe5yAvg != null) {
@@ -373,13 +389,6 @@ function formatValuationForPrompt(row: TickerValuation) {
     bits.push(`${label} ${formatMultiple(Math.abs(row.netDebtEbitda))}`);
   }
   return `- ${bits.join(" | ")}`;
-}
-
-export function needsValueInvestorNote(valuation: TickerValuation) {
-  return (
-    hasValuationMetrics(valuation) &&
-    (!valuation.valueInvestorNote?.trim() || !valuation.valueStance)
-  );
 }
 
 /** One batched value-investor take per equity with multiples. */
@@ -399,43 +408,33 @@ export async function annotateValuation(
 Only use the provided multiples. Do not invent prices, earnings, news, or ratios.
 Do not give a buy, sell, or hold recommendation.
 
+Each stock already has a label, set by fixed rules from trailing PE vs its own 5y average:
+Cheap (20%+ below), Fair (within 20%), Rich (20%+ above), Trap (cheap, but weak returns, negative cash flow, or heavy debt).
+Explain the label; never contradict it or suggest a different one. When the label is "none", there is no history:
+describe the multiples without calling the stock cheap, rich, or fairly valued.
+
 Read the setup like this:
-- Forward PE vs 5y avg trailing PE: cheaper or richer than this company's own history, not the market.
 - ROIC is quality. About 15%+ is strong; mid-single digits is weak.
 - FCF yield, PEG, EV/EBITDA, and net cash/debt refine the story when present.
-- A high PE can mean tiny earnings, not a beloved franchise. A low PE with low ROIC can be a value trap.
-- Forward PE vs trailing 5y avg is slightly apples-to-oranges; do not over-precision.
+- A high PE can mean tiny earnings, not a beloved franchise. A very low PE at a cyclical company can mean peak earnings.
+- Forward PE is based on forecasts; do not compare it with the trailing 5y average.
 
-stance: exactly one of Cheap, Fair, Rich, Trap.
-- Cheap: material discount to own history, and quality/FCF is not obviously broken.
-- Fair: in line with history, or cheap/rich signals cancel out.
-- Rich: premium to own history, or a very high multiple without a quality offset.
-- Trap: optically cheap (low PE / high FCF yield) but weak ROIC, poor cash conversion, or heavy leverage.
-
-note: 1–2 sentences, ≤50 words total. First sentence: cheap or rich vs this company's own history. Second sentence: quality, cash, or balance-sheet caveat when it matters. No ticker-symbol prefix.
+note: 1–2 sentences, ≤50 words total. First sentence: trailing PE vs this company's own history, when known. Second sentence: quality, cash, or balance-sheet caveat when it matters. No ticker-symbol prefix.
 Return every requested tickerId exactly once.`,
-      prompt: `Write a value-investor stance and note for each name:
+      prompt: `Write a value-investor note for each name:
 ${eligible.map(formatValuationForPrompt).join("\n")}`,
     });
 
     const byId = new Map(
       object.notes.map((item) => [
         item.tickerId.trim().toUpperCase(),
-        {
-          stance: parseValueStance(item.stance),
-          note: item.note.trim(),
-        },
+        item.note.trim(),
       ]),
     );
 
     return rows.map((row) => {
-      const found = byId.get(row.tickerId);
-      if (!found?.note) return row;
-      return {
-        ...row,
-        valueInvestorNote: found.note,
-        valueStance: found.stance,
-      };
+      const note = byId.get(row.tickerId);
+      return note ? { ...row, valueInvestorNote: note } : row;
     });
   } catch (error) {
     console.warn("valuation: value-investor notes failed", error);

@@ -1,8 +1,9 @@
-import { meaningfulSessionContext, type BriefBullet, type EarningsEvent } from "@/lib/brief";
+import { meaningfulSessionContext, type BriefBullet, type EarningsEvent, type TickerBrief } from "@/lib/brief";
 import { TICKERS } from "@/lib/config";
 import type { EarningsTiming } from "@/lib/earnings";
 import type { MarketsBrief } from "@/lib/markets-brief";
-import type { ValueStance } from "@/lib/valuation";
+import { formatHumanDate } from "@/lib/dates";
+import { formatMultiple, hasValuationMetrics, valueStanceFor, type ValueStance } from "@/lib/valuation";
 
 /** Earnings within this many days are highlighted on the markets page. */
 export const EARNINGS_SOON_DAYS = 14;
@@ -23,9 +24,14 @@ export type WatchlistRow = {
   drawdownPct?: number;
   rsi?: number;
   stance?: ValueStance;
-  forwardPe?: number;
+  /** The numbers behind the stance, or why there is none. */
+  stanceBasis?: string;
   earnings?: WatchlistEarnings;
+  /** Shown when there is no upcoming date: "Not announced", "Unavailable", or "—" for assets without earnings. */
+  earningsNote: string;
   topSignal?: BriefBullet;
+  /** Shown when there is no top signal. */
+  signalNote: string;
   sessionContext: string;
 };
 
@@ -44,6 +50,28 @@ export function topSignal(bullets: BriefBullet[] | undefined): BriefBullet | und
   return list.find((bullet) => bullet.flag === "Actionable") ?? list.find((bullet) => bullet.flag === "Watch");
 }
 
+/** Stand-in bullets saved when a feed was empty or down; they are messages, not headlines. */
+const PLACEHOLDER_BULLET = /^(News feed unavailable|No material headlines)\b/;
+
+/** Split a ticker's bullets for display, with a plain message when nothing stands out. */
+export function tickerNews(section: TickerBrief | undefined): {
+  signal: BriefBullet[];
+  noise: BriefBullet[];
+  emptyMessage: string;
+} {
+  const bullets = section?.bullets ?? [];
+  const placeholder = bullets.find((bullet) => !bullet.sourceUrl && PLACEHOLDER_BULLET.test(bullet.text));
+  const real = bullets.filter((bullet) => bullet !== placeholder);
+  return {
+    signal: real.filter((bullet) => bullet.flag !== "Noise"),
+    noise: real.filter((bullet) => bullet.flag === "Noise"),
+    emptyMessage:
+      real.length > 0
+        ? "Only low-signal coverage in the last 24 hours."
+        : (placeholder?.text ?? "No material headlines in the last 24 hours."),
+  };
+}
+
 function nextEarnings(event: EarningsEvent | undefined, generatedAt: string): WatchlistEarnings | undefined {
   if (!event?.nextDate) return undefined;
   const daysAway = daysUntil(event.nextDate, generatedAt);
@@ -57,6 +85,7 @@ function nextEarnings(event: EarningsEvent | undefined, generatedAt: string): Wa
 }
 
 export function buildWatchlistRows(brief: MarketsBrief): WatchlistRow[] {
+  const unavailable = new Set(earningsUnavailable(brief));
   const proxies = new Map((brief.sentiment?.tickers ?? []).map((proxy) => [proxy.tickerId, proxy]));
   const valuations = new Map((brief.valuation ?? []).map((row) => [row.tickerId, row]));
   const earnings = new Map((brief.earningsCalendar ?? []).map((event) => [event.tickerId, event]));
@@ -67,16 +96,24 @@ export function buildWatchlistRows(brief: MarketsBrief): WatchlistRow[] {
     const valuation = valuations.get(ticker.id);
     const section = sections.get(ticker.id);
     const usable = proxy && !proxy.error;
+    const stance = valuation && valueStanceFor(valuation);
+    const stanceBasis = !valuation || !hasValuationMetrics(valuation)
+      ? undefined
+      : stance
+        ? `${formatMultiple(valuation.pe!)} vs ${formatMultiple(valuation.pe5yAvg!)} avg`
+        : valuation.pe == null ? "No trailing PE" : "No 5y average";
     return {
       tickerId: ticker.id,
       label: ticker.label,
       ...(usable && proxy.price != null ? { price: proxy.price } : {}),
       ...(usable && proxy.drawdownFromHighPct != null ? { drawdownPct: proxy.drawdownFromHighPct } : {}),
       ...(usable && proxy.rsi14 != null ? { rsi: proxy.rsi14 } : {}),
-      ...(valuation?.valueStance ? { stance: valuation.valueStance } : {}),
-      ...(valuation?.forwardPe != null ? { forwardPe: valuation.forwardPe } : {}),
+      ...(stance ? { stance } : {}),
+      ...(stanceBasis ? { stanceBasis } : {}),
       earnings: nextEarnings(earnings.get(ticker.id), brief.generatedAt),
+      earningsNote: !ticker.earningsSymbol ? "—" : unavailable.has(ticker.id) ? "Unavailable" : "Not announced",
       topSignal: topSignal(section?.bullets),
+      signalNote: tickerNews(section).emptyMessage,
       sessionContext: meaningfulSessionContext(section?.overnightOpener),
     };
   });
@@ -90,6 +127,36 @@ export function earningsUnavailable(brief: MarketsBrief): string[] {
   if (brief.earningsUnavailable) return brief.earningsUnavailable;
   if ((brief.earningsCalendar ?? []).length > 0) return [];
   return TICKERS.filter((ticker) => ticker.earningsSymbol).map((ticker) => ticker.id);
+}
+
+/** The run is daily and Vercel may start it up to an hour late, so allow a margin past 24 hours. */
+const STALE_AFTER_HOURS = 27;
+
+/** Warning for a brief that a newer daily run should have replaced, or undefined when it is current. */
+export function staleBriefWarning(generatedAt: string, now = new Date()): string | undefined {
+  const hours = (now.getTime() - Date.parse(generatedAt)) / 3_600_000;
+  if (Number.isNaN(hours)) return "This brief has no valid date, so its data may be out of date.";
+  if (hours < STALE_AFTER_HOURS) return undefined;
+  const age = hours < 48 ? `${Math.floor(hours)} hours` : `${Math.floor(hours / 24)} days`;
+  return `This brief is ${age} old. It was saved on ${formatHumanDate(generatedAt)}, and no newer daily update has arrived. Prices, news and earnings dates may have changed.`;
+}
+
+/** When the saved quotes were taken: stocks trade in sessions, Bitcoin around the clock. */
+export function priceTimeNote(brief: MarketsBrief): string {
+  const quotes = (brief.sentiment?.tickers ?? []).filter((quote) => !quote.error && quote.price != null && quote.asOf);
+  const when = (asOf: string) => formatHumanDate(asOf, { withTime: asOf.includes("T") });
+  const isCrypto = (tickerId: string) =>
+    TICKERS.some((ticker) => ticker.id === tickerId && ticker.quoteSymbol.endsWith("-USD"));
+  const stocks = quotes.filter((quote) => !isCrypto(quote.tickerId));
+  const latest = stocks.map((quote) => quote.asOf!).sort().at(-1);
+  // A halted or delayed quote from an earlier day is named instead of sharing the common date.
+  const older = stocks.filter((quote) => quote.asOf!.slice(0, 10) !== latest?.slice(0, 10));
+  return [
+    latest
+      ? `Stock prices and RSI: last trade ${when(latest)}${older.length > 0 ? ` (${older.map((quote) => `${quote.tickerId}: ${when(quote.asOf!)}`).join(", ")})` : ""}`
+      : "",
+    ...quotes.filter((quote) => isCrypto(quote.tickerId)).map((quote) => `${quote.tickerId}: live price at ${when(quote.asOf!)}`),
+  ].filter(Boolean).join(" · ") || `Prices saved ${formatHumanDate(brief.generatedAt)}`;
 }
 
 /** Upcoming reports inside the highlight window, soonest first. */

@@ -19,6 +19,7 @@ import type { SentimentReport } from "@/lib/sentiment";
 import { buildBriefTrends, type BriefTrends } from "@/lib/trends";
 import { headlineAttributesTo, isOwnPost, verifiedQuote } from "@/lib/attribution";
 import { emptyInsiderBrief, type InsiderBrief } from "@/lib/openinsider";
+import { checkedFlag } from "@/lib/signal";
 import { annotateValuation, type TickerValuation } from "@/lib/valuation";
 import { buildWhaleBrief, type WhaleBrief } from "@/lib/whale-brief";
 import type { GcpBillingReport } from "@/lib/gcp-billing";
@@ -269,10 +270,11 @@ Prefer material news over rumor.
 
 For each ticker:
 - Return 3-5 short bullets (fewer is fine if coverage is thin). Each bullet ≤25 words.
-- Tag every bullet with exactly one flag:
-  - Actionable: concrete catalyst, result, guidance, product, regulatory, or deal news
-  - Watch: developing story worth monitoring but not yet decisive
-  - Noise: soft coverage, rumor, or low-signal chatter
+- Say what happened. Never write that an announcement was "significant" or that something is "in focus" without saying what it was.
+- Tag every bullet with exactly one flag, judged from the headline's facts and not its tone:
+  - Actionable: something specific that has already happened or been officially announced to this company or asset: results, guidance, a signed deal, a product launch, a regulator or court decision, an index change
+  - Watch: a pending or dated event, a price move of 5% or more, analyst rating or target changes, unconfirmed reports, large options bets, or policy affecting its industry
+  - Noise: opinion, predictions, stock-picking, valuation takes, general remarks by executives, news mainly about another company, or a headline that does not say what happened
 - Set sourceIndex to the [n] index of the best supporting headline for that ticker when possible.
 - whyItMatters: one sentence (≤28 words) synthesizing why today's coverage matters for that name.
 - overnightOpener: one sentence (≤28 words) ONLY when a headline describes overnight, pre-market, after-hours, or (for BTC) the last 24 hours of crypto trading. Otherwise null. Never write that context is missing or unavailable.
@@ -320,6 +322,7 @@ export function normalizeCore(
     const found = object.tickers.find((t) => t.id === ticker.id);
     const sourceItems = bundle.tickers[ticker.id] ?? [];
     const unavailable = Boolean(bundle.feedErrors?.[ticker.id]);
+    const names = [ticker.id, ticker.label.split(" (")[0]];
     const bullets = (sourceItems.length > 0 ? found?.bullets ?? [] : [])
       .map((b) => {
         const text = b.text.trim();
@@ -327,7 +330,7 @@ export function normalizeCore(
         const source = resolveSource(sourceItems, b.sourceIndex);
         return {
           text,
-          flag: b.flag,
+          flag: checkedFlag(b.flag, source.sourceTitle, names),
           ...source,
         } satisfies BriefBullet;
       })
@@ -474,7 +477,7 @@ export async function generateDailyBrief(
     meters: [],
     tickers: [],
     valueDial:
-      "Sentiment meters unavailable today — rely on valuation and catalysts.",
+      "Sentiment meters are unavailable today.",
   };
 
   return {

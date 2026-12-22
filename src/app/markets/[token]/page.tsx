@@ -7,7 +7,6 @@ import type { BriefBullet, EarningsEvent } from "@/lib/brief";
 import { SECTORS, TICKERS, type SectorConfig } from "@/lib/config";
 import { formatHumanDate, formatRelativeDay, formatTitleDate } from "@/lib/dates";
 import {
-  bandFromGaugeScore,
   buildFearGreedGaugeSvg,
   gaugeScoreFromMeter,
 } from "@/lib/fear-greed-gauge";
@@ -19,10 +18,13 @@ import {
   EARNINGS_SOON_DAYS,
   formatEarningsWhen,
   formatPrice,
+  priceTimeNote,
+  staleBriefWarning,
+  tickerNews,
   upcomingEarnings,
   type WatchlistRow,
 } from "@/lib/markets-view";
-import { type FearGreedMeter, type SentimentBand } from "@/lib/sentiment";
+import { meterBand, sentimentSummary, type FearGreedMeter, type SentimentBand } from "@/lib/sentiment";
 import { buildVixLineChartSvg } from "@/lib/vix-line-chart";
 import {
   formatInsiderUsd,
@@ -36,6 +38,7 @@ import {
   hasValuationMetrics,
   valuationContextLine,
   valuationMetrics,
+  valueStanceFor,
   type TickerValuation,
   type ValueStance,
 } from "@/lib/valuation";
@@ -100,20 +103,18 @@ function formatMeterDeltas(meter: FearGreedMeter) {
   const dayDigits = meter.id === "vix" ? 2 : 1;
   return [
     meter.changeDay !== undefined
-      ? `${formatSigned(meter.changeDay, dayDigits)} vs yesterday`
+      ? `${formatSigned(meter.changeDay, dayDigits)} vs ${meter.id === "crypto" ? "previous day" : "previous close"}`
       : "",
     meter.changeWeek !== undefined
-      ? `${formatSigned(meter.changeWeek, 1)} vs last week`
+      ? `${formatSigned(meter.changeWeek, 1)} vs a week earlier`
       : "",
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
-function formatEarningsDate(value?: string, opts?: { est?: boolean }) {
-  if (!value) return "—";
-  const formatted = formatHumanDate(value, { withTime: false });
-  return opts?.est ? `${formatted} (est.)` : formatted;
+function formatEarningsDate(value: string) {
+  return formatHumanDate(value, { withTime: false });
 }
 
 function BandBadge({ band }: { band?: SentimentBand | null }) {
@@ -188,11 +189,11 @@ function rsiClass(rsi: number) {
 
 function WatchlistSummary({
   rows,
-  generatedAt,
+  priceNote,
   missingEarnings,
 }: {
   rows: WatchlistRow[];
-  generatedAt: string;
+  priceNote: string;
   missingEarnings: string[];
 }) {
   const soon = upcomingEarnings(rows);
@@ -236,7 +237,10 @@ function WatchlistSummary({
             </div>
             <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-[#89968f]">
               {row.stance ? (
-                <span className={`font-semibold ${STANCE_TEXT[row.stance]}`}>{row.stance}</span>
+                <span>
+                  <span className={`font-semibold ${STANCE_TEXT[row.stance]}`}>{row.stance}</span>{" "}
+                  ({row.stanceBasis})
+                </span>
               ) : null}
               {row.earnings ? (
                 <span
@@ -246,8 +250,8 @@ function WatchlistSummary({
                 >
                   Earnings {formatEarningsDate(row.earnings.date)} ({formatEarningsWhen(row.earnings)})
                 </span>
-              ) : missingEarnings.includes(row.tickerId) ? (
-                <span>Earnings unavailable</span>
+              ) : row.earningsNote !== "—" ? (
+                <span>Next earnings: {row.earningsNote.toLowerCase()}</span>
               ) : null}
             </div>
             {row.topSignal ? (
@@ -311,17 +315,13 @@ function WatchlistSummary({
                 </td>
                 <td className="px-3 py-3">
                   {row.stance ? (
-                    <span className={`font-semibold ${STANCE_TEXT[row.stance]}`}>
+                    <div className={`font-semibold ${STANCE_TEXT[row.stance]}`}>
                       {row.stance}
-                    </span>
-                  ) : (
-                    <span className="text-[#65736d]">—</span>
-                  )}
-                  {row.forwardPe != null ? (
-                    <span className="ml-1.5 font-mono text-xs text-[#65736d]">
-                      {row.forwardPe.toFixed(row.forwardPe >= 100 ? 0 : 1)}× fwd
-                    </span>
+                    </div>
                   ) : null}
+                  <div className="whitespace-nowrap text-xs text-[#65736d]">
+                    {row.stanceBasis ?? "—"}
+                  </div>
                 </td>
                 <td className="whitespace-nowrap px-3 py-3">
                   {row.earnings ? (
@@ -341,7 +341,7 @@ function WatchlistSummary({
                     </>
                   ) : (
                     <span className="text-[#65736d]">
-                      {missingEarnings.includes(row.tickerId) ? "Unavailable" : "—"}
+                      {row.earningsNote}
                     </span>
                   )}
                 </td>
@@ -356,7 +356,7 @@ function WatchlistSummary({
                       {row.topSignal.text}
                     </>
                   ) : (
-                    <span className="text-[#65736d]">No material headlines</span>
+                    <span className="text-[#65736d]">{row.signalNote}</span>
                   )}
                 </td>
               </tr>
@@ -365,10 +365,14 @@ function WatchlistSummary({
         </table>
       </div>
       <p className="border-t border-white/8 px-5 py-2.5 font-mono text-[10px] text-[#65736d]">
-        Prices and RSI as of the last close before {formatHumanDate(generatedAt)}
+        {priceNote}
         {missingEarnings.length > 0
           ? ` · Earnings dates could not be checked for ${missingEarnings.join(", ")}`
           : ""}
+        <br />
+        Value compares PE with the company&apos;s own 5-year average: Cheap is
+        20%+ below, Rich is 20%+ above, and Trap is cheap with weak returns,
+        negative cash flow or heavy debt.
       </p>
     </div>
   );
@@ -385,7 +389,6 @@ function MeterCard({ meter }: { meter: FearGreedMeter }) {
       )
     : [];
   const score = isVix ? null : gaugeScoreFromMeter(meter);
-  const dialBand = score != null ? bandFromGaugeScore(score) : meter.band;
   const rawValueLabel =
     meter.value == null
       ? "—"
@@ -432,7 +435,7 @@ function MeterCard({ meter }: { meter: FearGreedMeter }) {
             {meter.value.toFixed(2)}
           </p>
         ) : null}
-        <BandBadge band={dialBand} />
+        <BandBadge band={meterBand(meter)} />
         {isVix ? (
           <p className="text-center font-mono text-[10px] text-[#65736d]">
             Last ~3 months · daily closes
@@ -451,15 +454,16 @@ function TickerValueCard({ valuation }: { valuation: TickerValuation }) {
   const metrics = valuationMetrics(valuation);
   const context = valuationContextLine(valuation);
   const note = valuation.valueInvestorNote?.trim();
+  const stance = valueStanceFor(valuation);
 
   return (
     <div className="border-b border-white/8 px-5 py-3">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1.5">
-        {valuation.valueStance ? (
+        {stance ? (
           <span
-            className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${VALUE_STANCE_STYLES[valuation.valueStance]}`}
+            className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${VALUE_STANCE_STYLES[stance]}`}
           >
-            {valuation.valueStance}
+            {stance}
           </span>
         ) : null}
         <p className="min-w-0 flex-1 text-sm leading-relaxed text-[#bdc9c2]">
@@ -488,7 +492,7 @@ function TickerValueCard({ valuation }: { valuation: TickerValuation }) {
   );
 }
 
-function TickerEarningsDates({ event }: { event: EarningsEvent }) {
+function TickerEarningsDates({ event, note }: { event?: EarningsEvent; note: string }) {
   return (
     <div className="flex shrink-0 items-start gap-4 text-right sm:gap-5">
       <div>
@@ -496,7 +500,7 @@ function TickerEarningsDates({ event }: { event: EarningsEvent }) {
           Prev earnings
         </div>
         <div className="mt-0.5 text-xs font-semibold tabular-nums text-slate-600 sm:text-sm">
-          {formatEarningsDate(event.previousDate)}
+          {event?.previousDate ? formatEarningsDate(event.previousDate) : "Unavailable"}
         </div>
       </div>
       <div>
@@ -504,11 +508,11 @@ function TickerEarningsDates({ event }: { event: EarningsEvent }) {
           Next earnings
         </div>
         <div className="mt-0.5 text-xs font-semibold tabular-nums text-slate-900 sm:text-sm">
-          {formatEarningsDate(event.nextDate, {
-            est: Boolean(event.nextDate) && event.nextConfirmed === false,
-          })}
+          {event?.nextDate
+            ? `${formatEarningsDate(event.nextDate)}${event.nextConfirmed === false ? " (est.)" : ""}`
+            : note}
         </div>
-        {event.nextDate && event.nextTiming ? (
+        {event?.nextDate && event.nextTiming ? (
           <div className="text-[10px] text-slate-400">
             {event.nextTiming === "after-close" ? "After close" : "Before open"}
           </div>
@@ -1131,6 +1135,7 @@ export default async function MarketsPage({
   const rows = buildWatchlistRows(brief);
   const rowByTicker = new Map(rows.map((row) => [row.tickerId, row] as const));
   const missingEarnings = earningsUnavailable(brief);
+  const staleWarning = staleBriefWarning(brief.generatedAt);
 
   return (
     <main className="markets-page min-h-screen text-[#f4f7f5]">
@@ -1163,11 +1168,20 @@ export default async function MarketsPage({
           </nav>
         </header>
 
+        {staleWarning ? (
+          <p
+            role="status"
+            className="mb-8 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-5 py-4 text-sm leading-relaxed text-amber-200"
+          >
+            {staleWarning}
+          </p>
+        ) : null}
+
         <section id="watchlist" className="mb-10 scroll-mt-6">
           <SectionHeading index={1} title="Watchlist at a glance" />
           <WatchlistSummary
             rows={rows}
-            generatedAt={brief.generatedAt}
+            priceNote={priceTimeNote(brief)}
             missingEarnings={missingEarnings}
           />
         </section>
@@ -1183,9 +1197,9 @@ export default async function MarketsPage({
               ))}
             </div>
           )}
-          {brief.sentiment?.valueDial?.trim() ? (
+          {meters.length > 0 ? (
             <p className="mt-4 rounded-2xl border border-white/6 bg-white/2.5 px-5 py-4 text-sm leading-relaxed text-[#9aa9a1]">
-              {brief.sentiment.valueDial}
+              {sentimentSummary(meters)}
             </p>
           ) : null}
         </section>
@@ -1198,9 +1212,7 @@ export default async function MarketsPage({
               const row = rowByTicker.get(ticker.id);
               const earnings = earningsByTicker.get(ticker.id);
               const valuation = valuationByTicker.get(ticker.id);
-              const bullets = section?.bullets ?? [];
-              const signal = bullets.filter((bullet) => bullet.flag !== "Noise");
-              const noise = bullets.filter((bullet) => bullet.flag === "Noise");
+              const { signal, noise, emptyMessage } = tickerNews(section);
               const pill =
                 TICKER_PILL[ticker.id] ?? "bg-slate-100 text-slate-600";
 
@@ -1230,7 +1242,9 @@ export default async function MarketsPage({
                         </div>
                       ) : null}
                     </div>
-                    {earnings ? <TickerEarningsDates event={earnings} /> : null}
+                    {ticker.earningsSymbol && row ? (
+                      <TickerEarningsDates event={earnings} note={row.earningsNote} />
+                    ) : null}
                   </div>
 
                   {valuation ? <TickerValueCard valuation={valuation} /> : null}
@@ -1255,9 +1269,7 @@ export default async function MarketsPage({
                       </ul>
                     ) : (
                       <p className="text-[15px] text-slate-500">
-                        {bullets.length > 0
-                          ? "Only low-signal coverage in the last 24 hours."
-                          : "No material headlines in the last 24 hours."}
+                        {emptyMessage}
                       </p>
                     )}
                     {section?.whyItMatters && signal.length > 0 ? (

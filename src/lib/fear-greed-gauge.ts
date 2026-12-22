@@ -1,16 +1,17 @@
 import type { FearGreedMeter, SentimentBand } from "@/lib/sentiment";
 
+/** CNN's own band limits, so the dial never disagrees with the index it shows. */
 const SEGMENTS: ReadonlyArray<{
   band: SentimentBand;
   label: string;
   start: number;
   end: number;
 }> = [
-  { band: "Extreme Fear", label: "EXTREME FEAR", start: 0, end: 20 },
-  { band: "Fear", label: "FEAR", start: 20, end: 40 },
-  { band: "Neutral", label: "NEUTRAL", start: 40, end: 60 },
-  { band: "Greed", label: "GREED", start: 60, end: 80 },
-  { band: "Extreme Greed", label: "EXTREME GREED", start: 80, end: 100 },
+  { band: "Extreme Fear", label: "EXTREME FEAR", start: 0, end: 25 },
+  { band: "Fear", label: "FEAR", start: 25, end: 45 },
+  { band: "Neutral", label: "NEUTRAL", start: 45, end: 55 },
+  { band: "Greed", label: "GREED", start: 55, end: 75 },
+  { band: "Extreme Greed", label: "EXTREME GREED", start: 75, end: 100 },
 ];
 
 /** Per-band fills: red fear → grey neutral → green greed. */
@@ -70,13 +71,13 @@ export function gaugeScoreFromMeter(meter: FearGreedMeter): number | null {
   return Math.round(90 - ((vix - 12) / 28) * 85);
 }
 
-/** Band for the equal 20-point dial segments (needle / highlight / hub stay in sync). */
+/** Band for a 0–100 score, using the dial's segments (needle / highlight / hub stay in sync). */
 export function bandFromGaugeScore(score: number): SentimentBand {
   const s = Math.max(0, Math.min(100, score));
-  if (s <= 20) return "Extreme Fear";
-  if (s <= 40) return "Fear";
-  if (s <= 60) return "Neutral";
-  if (s <= 80) return "Greed";
+  if (s < 25) return "Extreme Fear";
+  if (s < 45) return "Fear";
+  if (s <= 55) return "Neutral";
+  if (s <= 75) return "Greed";
   return "Extreme Greed";
 }
 
@@ -170,7 +171,8 @@ export function buildFearGreedGaugeSvg(args: {
     const labelPos = polar(cx, cy, rLabel, midAngle);
     // Tangent to the arc (left → right): SVG rotate is clockwise from +x.
     const rotate = 90 - midAngle;
-    const fontSize = seg.label.length > 8 ? 9.5 : 11;
+    // Neutral is the narrowest segment, so its label is smaller to stay inside it.
+    const fontSize = seg.band === "Neutral" ? 7.5 : seg.label.length > 8 ? 9.5 : 11;
     const idleFill = activeColorOnly ? IDLE_FILL_NEUTRAL : colors.idleFill;
     const fill = active ? colors.activeFill : idleFill;
     const textFill = active ? colors.activeText : IDLE_TEXT;

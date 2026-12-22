@@ -227,7 +227,7 @@ test("all five structured AI calls validate and enrich the daily brief", async (
     } else if (properties.regions) {
       kinds.add("thailand"); object = { regions: [{ id: "thailand", items: [{ id: "thailand:0", titleEn: "Gold", newsTitleEn: "Gold price today", descriptionEn: "Gold searches are rising." }] }] };
     } else if (properties.notes) {
-      kinds.add("valuation"); object = { notes: [{ tickerId: "TSLA", stance: "Fair", note: "Multiples look fair." }] };
+      kinds.add("valuation"); object = { notes: [{ tickerId: "TSLA", note: "Multiples look fair." }] };
     } else {
       kinds.add("whales"); object = { briefing: "Three funds added Tesla.", themes: [], watchlist: [{ tickerId: "TSLA", note: "Three disclosed buyers." }] };
     }
@@ -242,7 +242,7 @@ test("all five structured AI calls validate and enrich the daily brief", async (
   assert.equal(brief.people[0].items[0].summary, "A sourced remark.");
   assert.equal(brief.people[0].items[0].quote, undefined);
   assert.equal(brief.tickers[0].bullets[0].sourceUrl, "https://example.com/news");
-  assert.equal(brief.valuation[0].valueStance, "Fair");
+  assert.equal(brief.valuation[0].valueInvestorNote, "Multiples look fair.");
   assert.equal(brief.whales.briefing, "Three funds added Tesla.");
   assert.deepEqual(brief.trends.crossRegion, ["Gold"]);
   assert.equal(brief.trends.regions.find((region) => region.id === "thailand")?.items[0].newsTitleEn, "Gold price today");

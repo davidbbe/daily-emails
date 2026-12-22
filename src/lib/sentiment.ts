@@ -1,4 +1,5 @@
 import { TICKERS } from "@/lib/config";
+import { bandFromGaugeScore } from "@/lib/fear-greed-gauge";
 
 export const SENTIMENT_BANDS = [
   "Extreme Fear",
@@ -55,20 +56,12 @@ export type SentimentReport = {
   collectedAt: string;
   meters: FearGreedMeter[];
   tickers: TickerGreedProxy[];
-  /** Short value-investor dial from the three Tier-1 meters */
+  /** One-line summary of the three meters */
   valueDial: string;
 };
 
 const BROWSER_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
-
-function bandFromScore(score: number): SentimentBand {
-  if (score <= 24) return "Extreme Fear";
-  if (score <= 44) return "Fear";
-  if (score <= 55) return "Neutral";
-  if (score <= 75) return "Greed";
-  return "Extreme Greed";
-}
 
 /** VIX is inverted vs F&G: high VIX = fear */
 function bandFromVix(vix: number): SentimentBand {
@@ -188,7 +181,7 @@ function buildProxy(args: {
     rangePositionPct,
     rsi14: rsi14 ?? undefined,
     score,
-    band: bandFromScore(score),
+    band: bandFromGaugeScore(score),
     stance: stanceFromScore(score),
     asOf,
   };
@@ -243,7 +236,7 @@ async function fetchCnnFearGreed(): Promise<FearGreedMeter> {
     return {
       ...base,
       value,
-      band: titleCaseRating(fg.rating ?? "") ?? bandFromScore(value),
+      band: titleCaseRating(fg.rating ?? "") ?? bandFromGaugeScore(value),
       previousClose,
       previous1Week,
       changeDay:
@@ -303,7 +296,7 @@ async function fetchCryptoFearGreed(): Promise<FearGreedMeter> {
       value: round1(value),
       band:
         titleCaseRating(latest?.value_classification ?? "") ??
-        bandFromScore(value),
+        bandFromGaugeScore(value),
       previousClose: Number.isFinite(previousClose)
         ? round1(previousClose)
         : undefined,
@@ -597,55 +590,38 @@ async function fetchTickerProxies(): Promise<TickerGreedProxy[]> {
   );
 }
 
-function buildValueDial(meters: FearGreedMeter[]): string {
-  const cnn = meters.find((m) => m.id === "cnn");
-  const crypto = meters.find((m) => m.id === "crypto");
-  const vix = meters.find((m) => m.id === "vix");
+const METER_NAMES: Record<FearGreedMeter["id"], string> = { cnn: "Stocks", crypto: "Crypto", vix: "VIX" };
 
-  const fearSignals: string[] = [];
-  const greedSignals: string[] = [];
+/** The band shown on a meter's card. The summary uses the same one, so they cannot disagree. */
+export function meterBand(meter: FearGreedMeter): SentimentBand | null {
+  if (meter.value == null || !Number.isFinite(meter.value)) return null;
+  return meter.id === "vix" ? bandFromVix(meter.value) : bandFromGaugeScore(meter.value);
+}
 
-  if (cnn?.value != null && cnn.band) {
-    if (cnn.value <= 25) fearSignals.push(`Stocks ${cnn.value} (${cnn.band})`);
-    else if (cnn.value >= 75) greedSignals.push(`Stocks ${cnn.value} (${cnn.band})`);
-  }
-  if (crypto?.value != null && crypto.band) {
-    if (crypto.value <= 25)
-      fearSignals.push(`Crypto ${crypto.value} (${crypto.band})`);
-    else if (crypto.value >= 75)
-      greedSignals.push(`Crypto ${crypto.value} (${crypto.band})`);
-  }
-  if (vix?.value != null && vix.band) {
-    if (vix.value >= 25) fearSignals.push(`VIX ${vix.value} (${vix.band})`);
-    else if (vix.value < 15)
-      greedSignals.push(`VIX ${vix.value} (${vix.band})`);
-  }
+/** One line covering every meter, including any that could not be loaded. */
+export function sentimentSummary(meters: FearGreedMeter[]): string {
+  const read = meters.flatMap((meter) => {
+    const band = meterBand(meter);
+    return band ? [{ meter, band }] : [];
+  });
+  if (read.length === 0) return "Sentiment meters are unavailable today.";
 
-  if (fearSignals.length >= 2) {
-    return `Favorable for value adds — elevated fear: ${fearSignals.join("; ")}.`;
-  }
-  if (greedSignals.length >= 2) {
-    return `Prefer patience / smaller size — elevated greed: ${greedSignals.join("; ")}.`;
-  }
-  if (fearSignals.length === 1 && greedSignals.length === 0) {
-    return `Mixed-to-fearful — one fear signal (${fearSignals[0]}); stock-pick on valuation.`;
-  }
-  if (greedSignals.length === 1 && fearSignals.length === 0) {
-    return `Mixed-to-greedy — one greed signal (${greedSignals[0]}); avoid FOMO sizing.`;
-  }
-
-  const parts = [cnn, crypto, vix]
-    .filter((m): m is FearGreedMeter => Boolean(m?.value != null && m.band))
-    .map((m) =>
-      m.id === "vix"
-        ? `VIX ${m.value} (${m.band})`
-        : `${m.id === "cnn" ? "Stocks" : "Crypto"} ${m.value} (${m.band})`,
-    );
-
-  if (parts.length === 0) {
-    return "Sentiment meters unavailable today — rely on valuation and catalysts.";
-  }
-  return `Neutral dial — ${parts.join(" · ")}. Size adds from valuation, not mood.`;
+  const fearful = read.filter(({ band }) => band.includes("Fear")).length;
+  const greedy = read.filter(({ band }) => band.includes("Greed")).length;
+  const lead =
+    fearful > 0 && greedy > 0
+      ? "Mixed"
+      : fearful > 0
+        ? fearful === read.length ? "Fearful" : "Leaning fearful"
+        : greedy > 0
+          ? greedy === read.length ? "Greedy" : "Leaning greedy"
+          : "Neutral";
+  const parts = read.map(({ meter, band }) => {
+    const value = meter.id === "vix" ? meter.value!.toFixed(2) : String(Math.round(meter.value!));
+    return `${METER_NAMES[meter.id]} ${value} (${band})`;
+  });
+  const missing = meters.filter((meter) => !meterBand(meter)).map((meter) => METER_NAMES[meter.id]);
+  return `${lead}: ${parts.join(" · ")}.${missing.length > 0 ? ` Unavailable today: ${missing.join(", ")}.` : ""}`;
 }
 
 export async function collectSentiment(): Promise<SentimentReport> {
@@ -661,6 +637,6 @@ export async function collectSentiment(): Promise<SentimentReport> {
     collectedAt: new Date().toISOString(),
     meters,
     tickers,
-    valueDial: buildValueDial(meters),
+    valueDial: sentimentSummary(meters),
   };
 }

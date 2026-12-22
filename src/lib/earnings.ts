@@ -12,7 +12,7 @@ export type EarningsDates = {
 
 type EarningsFields = Omit<EarningsDates, "tickerId">;
 
-/** Earnings collection result: dates per ticker plus symbols whose sources all failed. */
+/** Dates per ticker, plus tickers whose next date could not be checked (they may still have a previous date). */
 export type EarningsCalendarResult = {
   events: EarningsDates[];
   failed: string[];
@@ -114,21 +114,24 @@ export function latestNasdaqReportDate(json: NasdaqSurpriseResponse): string | u
     .at(-1);
 }
 
+/** Nasdaq answered with the last report but not the next date, so "no next date" is unknown, not a fact. */
+class NextDateUnavailable extends Error {
+  constructor(readonly previousDate: string | undefined, cause: unknown) {
+    super("next earnings date could not be checked", { cause });
+  }
+}
+
 async function fetchNasdaqEarnings(symbol: string): Promise<EarningsFields | null> {
   const encoded = encodeURIComponent(symbol.toUpperCase());
   const [dateResult, surpriseResult] = await Promise.allSettled([
     fetchJson(`https://api.nasdaq.com/api/analyst/${encoded}/earnings-date`, NASDAQ_HEADERS),
     fetchJson(`https://api.nasdaq.com/api/company/${encoded}/earnings-surprise`, NASDAQ_HEADERS),
   ]);
-  if (dateResult.status === "rejected" && surpriseResult.status === "rejected") {
-    throw dateResult.reason;
-  }
-  const next = dateResult.status === "fulfilled"
-    ? parseNasdaqReportText((dateResult.value as NasdaqDateResponse)?.data?.reportText)
-    : {};
   const previousDate = surpriseResult.status === "fulfilled"
     ? latestNasdaqReportDate(surpriseResult.value as NasdaqSurpriseResponse)
     : undefined;
+  if (dateResult.status === "rejected") throw new NextDateUnavailable(previousDate, dateResult.reason);
+  const next = parseNasdaqReportText((dateResult.value as NasdaqDateResponse)?.data?.reportText);
   if (!next.nextDate && !previousDate) return null;
   return { ...(previousDate ? { previousDate } : {}), ...next };
 }
@@ -172,21 +175,26 @@ async function fetchStockAnalysisEarnings(symbol: string): Promise<EarningsField
 
 /**
  * Nasdaq first (next date, timing, confirmation, last report), Stock Analysis as fallback.
- * Returns "failed" when Nasdaq errored and no fallback produced dates: Stock Analysis
+ * `failed` means Nasdaq's next date errored and no fallback produced one: Stock Analysis
  * often answers with an empty list, which must not turn a Nasdaq outage into "no date".
  */
-async function fetchSymbolEarnings(symbol: string): Promise<EarningsFields | null | "failed"> {
+async function fetchSymbolEarnings(symbol: string): Promise<{ dates: EarningsFields | null; failed: boolean }> {
   let primaryFailed = false;
+  let previousDate: string | undefined;
   for (const [index, source] of [fetchNasdaqEarnings, fetchStockAnalysisEarnings].entries()) {
     try {
       const dates = await source(symbol);
-      if (dates) return dates;
+      if (dates) {
+        const merged = { ...dates, previousDate: dates.previousDate ?? previousDate };
+        return { dates: merged, failed: primaryFailed && !dates.nextDate };
+      }
     } catch (error) {
       if (index === 0) primaryFailed = true;
+      if (error instanceof NextDateUnavailable) previousDate = error.previousDate;
       console.warn(`earnings: ${source.name} failed for ${symbol}`, error);
     }
   }
-  return primaryFailed ? "failed" : null;
+  return { dates: previousDate ? { previousDate } : null, failed: primaryFailed };
 }
 
 /** Previous + next report dates for tickers with an earningsSymbol. */
@@ -196,13 +204,9 @@ export async function collectEarningsCalendar(): Promise<EarningsCalendarResult>
   await Promise.all(
     TICKERS.map(async (ticker) => {
       if (!ticker.earningsSymbol) return;
-      const dates = await fetchSymbolEarnings(ticker.earningsSymbol);
-      if (dates === "failed") {
-        failed.push(ticker.id);
-        return;
-      }
-      if (!dates) return;
-      events.push({ tickerId: ticker.id, ...dates });
+      const { dates, failed: unchecked } = await fetchSymbolEarnings(ticker.earningsSymbol);
+      if (unchecked) failed.push(ticker.id);
+      if (dates) events.push({ tickerId: ticker.id, ...dates });
     }),
   );
 

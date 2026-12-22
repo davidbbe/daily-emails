@@ -594,7 +594,7 @@ export async function collectResearch(hours = 24): Promise<ResearchBundle> {
         meters: [],
         tickers: [],
         valueDial:
-          "Sentiment meters unavailable today — rely on valuation and catalysts.",
+          "Sentiment meters are unavailable today.",
       } satisfies SentimentReport;
     }),
     collectInsiderTrades().catch((error) => {

@@ -49,6 +49,9 @@ test("earnings fall back to Stock Analysis and report tickers whose sources all 
         ? Response.json({ data: { reportText: "is expected* to report earnings on 12/17/2099 after market close." } })
         : Response.json({ data: { earningsSurpriseTable: { rows: [{ dateReported: "9/30/2026" }] } } });
     }
+    if (url.includes("api.nasdaq.com") && url.includes("/CRCL/") && url.includes("earnings-surprise")) {
+      return Response.json({ data: { earningsSurpriseTable: { rows: [{ dateReported: "11/4/2026" }] } } });
+    }
     if (url.includes("api.nasdaq.com")) return new Response("blocked", { status: 403 });
     if (url.includes("stockanalysis.com") && url.includes("/tsla/")) {
       return Response.json({ data: [{ date: "2099-01-27", confirmed: false }, { date: "2026-10-21", eps_actual: 0.2 }] });
@@ -66,6 +69,10 @@ test("earnings fall back to Stock Analysis and report tickers whose sources all 
   // META: Nasdaq failed and Stock Analysis answered with no dates — still an outage, not "no date".
   assert.ok(failed.includes("META"));
   assert.ok(!events.some((event) => event.tickerId === "META"));
+  // CRCL: the last report loaded but the next date did not, so it must not read as "not announced".
+  assert.equal(events.find((event) => event.tickerId === "CRCL")?.previousDate, "2026-11-04");
+  assert.ok(failed.includes("CRCL"));
+  assert.ok(!failed.includes("TSLA"), "a fallback date is a successful check");
   assert.ok(failed.includes("AVGO") && failed.includes("MSFT"));
   assert.ok(!failed.includes("BTC"), "tickers without an earnings symbol are never checked");
 });
@@ -112,7 +119,7 @@ function marketsFixture(): MarketsBrief {
       { tickerId: "TSLA", label: "Tesla (TSLA)", nextDate: "2027-01-27", nextConfirmed: false },
     ],
     earningsUnavailable: ["MSFT"],
-    valuation: [{ tickerId: "AVGO", valueStance: "Cheap", forwardPe: 18.3 } as NonNullable<MarketsBrief["valuation"]>[number]],
+    valuation: [{ tickerId: "AVGO", quoteSymbol: "AVGO", sourceUrl: "https://example.com", pe: 42, pe5yAvg: 57, forwardPe: 18.3 }],
     insiders: brief.insiders,
     whales: brief.whales,
   };
@@ -123,6 +130,8 @@ test("watchlist rows combine saved quotes, valuation, earnings, and the stronges
   const avgo = rows.find((row) => row.tickerId === "AVGO")!;
   assert.equal(avgo.price, 317.18);
   assert.equal(avgo.stance, "Cheap");
+  assert.equal(avgo.stanceBasis, "42.0× vs 57.0× avg");
+  assert.deepEqual(["MU", "MSFT", "BTC"].map((id) => rows.find((row) => row.tickerId === id)!.earningsNote), ["Not announced", "Unavailable", "—"]);
   assert.deepEqual(avgo.earnings, { date: "2026-12-09", daysAway: 3, confirmed: true, timing: "after-close" });
   assert.equal(avgo.topSignal?.flag, "Watch");
   assert.equal(avgo.sessionContext, "");
@@ -172,4 +181,10 @@ test("markets page leads with the watchlist and keeps charts, noise, and 13Fs co
   // Every chart sits in a closed <details>; none render open.
   assert.doesNotMatch(html, /<details[^>]*open/);
   assert.match(html, /Earnings dates could not be checked for MSFT/);
+  assert.match(html, /Not announced/);
+  assert.match(html, /This brief is \d+ days old/);
+  payload.generatedAt = new Date().toISOString();
+  await writeFile(path.join(directory, ".data/markets-latest.json"), JSON.stringify(payload));
+  const fresh = renderToStaticMarkup(await MarketsPage({ params: Promise.resolve({ token: "dev-markets-secret" }) }));
+  assert.doesNotMatch(fresh, /This brief is/);
 });
