@@ -8,9 +8,15 @@ import type { ResearchBundle } from "@/lib/research";
 import { emptyWhaleResearch } from "@/lib/whales";
 
 nextEnv.loadEnvConfig(process.cwd());
-if (getModel() !== "openai/gpt-5-mini") {
-  throw new Error("Set AI_MODEL=openai/gpt-5-mini for this evaluation.");
+/** Live list prices, so any AI_MODEL can be compared. */
+async function listPrices(model: string): Promise<{ input: number; output: number }> {
+  const response = await fetch("https://ai-gateway.vercel.sh/v1/models", { signal: AbortSignal.timeout(15_000) });
+  const catalog = await response.json() as { data: Array<{ id: string; pricing?: { input?: string; output?: string } }> };
+  const pricing = catalog.data.find((entry) => entry.id === model)?.pricing;
+  if (!pricing?.input || !pricing.output) throw new Error(`No Gateway price found for ${model}`);
+  return { input: Number(pricing.input), output: Number(pricing.output) };
 }
+const prices = await listPrices(getModel());
 
 /** Synthetic inputs exercise every digest workload without fetching live sources. */
 function representativeInput(): ResearchBundle {
@@ -81,7 +87,7 @@ const sparseInput: ResearchBundle = {
 
 type Call = {
   workload: string; elapsedMs: number; status: number; finishReason?: string;
-  error?: string;
+  error?: string; answeredBy?: string;
   inputTokens: number; outputTokens: number; reasoningTokens: number;
 };
 const results = [];
@@ -103,6 +109,7 @@ for (const [name, input] of scenarios) {
           : properties.items ? "translation" : properties.notes ? "valuation" : "whales",
         elapsedMs: Math.round(performance.now() - started), status: response.status,
         finishReason: data.finishReason?.unified,
+        answeredBy: data.providerMetadata?.gateway?.routing?.canonicalSlug,
         error: response.ok ? undefined : JSON.stringify(data.error ?? data).slice(0, 1500),
         inputTokens: usage?.inputTokens?.total ?? 0,
         outputTokens: usage?.outputTokens?.total ?? 0,
@@ -121,8 +128,8 @@ for (const [name, input] of scenarios) {
     const brief = await generateDailyBrief(input);
     const inputTokens = calls.reduce((sum, call) => sum + call.inputTokens, 0);
     const outputTokens = calls.reduce((sum, call) => sum + call.outputTokens, 0);
-    const totalCostUsd = inputTokens * 0.00000025 + outputTokens * 0.000002;
-    const successful = !warnings.length && calls.every((call) => call.status === 200 && call.finishReason === "stop");
+    const totalCostUsd = inputTokens * prices.input + outputTokens * prices.output;
+    const successful = !warnings.length && calls.every((call) => call.status === 200 && call.finishReason === "stop" && (call.answeredBy ?? getModel()) === getModel());
     const result = {
       scenario: name, elapsedMs: Math.round(performance.now() - started), calls,
       inputTokens, outputTokens, estimatedCostUsd: totalCostUsd,
@@ -143,9 +150,9 @@ for (const [name, input] of scenarios) {
   }
 }
 await mkdir(".data", { recursive: true });
-await writeFile(`.data/ai-model-evaluation-${scenarios[0][0]}.json`, JSON.stringify({
+await writeFile(`.data/ai-model-evaluation-${getModel().replace(/\W+/g, "-")}-${scenarios[0][0]}.json`, JSON.stringify({
   evaluatedAt: new Date().toISOString(), model: getModel(), reasoning: "low",
   input: inputPath ? "Provided research JSON" : "Synthetic representative inputs",
-  pricing: "2026-10-03 standard rates; reasoning included in output; cache discounts excluded",
+  pricing: { ...prices, note: "Live Gateway list prices per token; reasoning included in output; cache discounts excluded" },
   results,
 }, null, 2));

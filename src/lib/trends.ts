@@ -182,7 +182,8 @@ ${regionJobs
     });
 
     for (const region of object.regions) {
-      const regionId = region.id as TrendRegionId;
+      // GPT-5.2 often labels the group with its first item's id ("thailand:0").
+      const regionId = region.id.split(":")[0].trim().toLowerCase() as TrendRegionId;
       if (!LOCAL_REGIONS.has(regionId)) continue;
       const ids: string[] = [];
       for (const item of region.items.slice(0, LOCAL_ITEM_COUNT)) {

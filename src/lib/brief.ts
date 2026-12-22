@@ -19,6 +19,7 @@ import type { RedditSubFeed } from "@/lib/reddit";
 import type { SentimentReport } from "@/lib/sentiment";
 import { buildBriefTrends, type BriefTrends } from "@/lib/trends";
 import { headlineAttributesTo, isOwnPost, verifiedQuote } from "@/lib/attribution";
+import { clarifyCompanies } from "@/lib/company-names";
 import { emptyInsiderBrief, type InsiderBrief } from "@/lib/openinsider";
 import { isSameStory } from "@/lib/dedupe";
 import { checkedFlag } from "@/lib/signal";
@@ -200,7 +201,7 @@ function formatIndexedNews(items: NewsItem[], limit = 5) {
     .slice(0, limit)
     .map(
       (item, index) =>
-        `- [${index}] ${item.publishedAt} | ${item.title}${item.source ? ` [${item.source}]` : ""} | ${item.link}`,
+        `- [${index}] ${item.publishedAt} | ${clarifyCompanies(item.title)}${item.source ? ` [${item.source}]` : ""} | ${item.link}`,
     )
     .join("\n");
 }
@@ -260,8 +261,14 @@ function resolveSource(
   };
 }
 
+/** The model that actually wrote the answer, which differs from the request after a Gateway fallback. */
+function answeringModel(metadata: unknown): string | undefined {
+  const routing = (metadata as { gateway?: { routing?: { canonicalSlug?: unknown } } } | undefined)?.gateway?.routing;
+  return typeof routing?.canonicalSlug === "string" ? routing.canonicalSlug : undefined;
+}
+
 async function generateCoreBrief(bundle: ResearchBundle, model: string) {
-  const { output } = await generateText({
+  const { output, providerMetadata } = await generateText({
     ...getBriefModelSettings(model),
     timeout: 60_000,
     output: Output.object({ schema: coreBriefSchema }),
@@ -273,6 +280,8 @@ Prefer material news over rumor.
 For each ticker:
 - Return 3-5 short bullets (fewer is fine if coverage is thin). Each bullet ≤25 words.
 - One bullet per story. An event, the reports about it, and the stock's reaction to it are ONE story: "Stock wavers after report on X deal", "Company is reportedly backing X" and "Stock rises as company backs X" become a single bullet that says what the company did, with the most factual headline as its source. Before answering, compare your bullets for each ticker and merge any that share the same deal, lawsuit, report, or result. Fewer bullets is better than repeats.
+- Name who did it. When a headline mentions several companies, credit each action and number only to the company it gives it to: "Strategy buys 1,500 BTC as Strive adds 40 more" means Strategy bought 1,500 and Strive bought 40. Strategy and Strive are two different companies; write the first as "Strategy (formerly MicroStrategy)", never "a strategy firm".
+- Do not name the news outlet ("per CNBC", "Bloomberg reports"); the source is linked beside the bullet.
 - Say what happened. Never write that an announcement was "significant" or that something is "in focus" without saying what it was.
 - Tag every bullet with exactly one flag, judged from the headline's facts and not its tone:
   - Actionable: something specific that has already happened or been officially announced to this company or asset: results, guidance, a signed deal, a product launch, a regulator or court decision, an index change
@@ -311,7 +320,7 @@ Labels: ${TICKERS.map((t) => `${t.id}=${t.label}`).join("; ")}.
 Names: ${PEOPLE.map((p) => `${p.id}=${p.name}`).join("; ")}.
     Person item limits: ${PEOPLE.map((p) => `${p.id}≤${personPickCount(p)}`).join("; ")}.`,
   });
-  return { object: output };
+  return { object: output, answeredBy: answeringModel(providerMetadata) ?? model };
 }
 
 const FLAG_STRENGTH: Record<BulletFlag, number> = { Noise: 0, Watch: 1, Actionable: 2 };
@@ -480,10 +489,10 @@ export async function generateDailyBrief(
 
   const [coreResult, trends, whales, valuation] = await Promise.all([
     generateCoreBrief(bundle, model)
-      .then(({ object }) => ({ object, failed: false }))
+      .then(({ object, answeredBy }) => ({ object, answeredBy, failed: false }))
       .catch((error) => {
         console.warn("brief: AI summary failed; using source headlines", error);
-        return { object: fallbackCoreBrief(bundle), failed: true };
+        return { object: fallbackCoreBrief(bundle), answeredBy: model, failed: true };
       }),
     buildBriefTrends(bundle),
     buildWhaleBrief(bundle.whales),
@@ -501,7 +510,7 @@ export async function generateDailyBrief(
   };
 
   return {
-    model,
+    model: coreResult.answeredBy,
     windowHours: bundle.windowHours,
     generatedAt: new Date().toISOString(),
     trends,

@@ -1,3 +1,5 @@
+import type { JSONValue } from "ai";
+
 export const TICKERS = [
   {
     id: "TSLA",
@@ -306,8 +308,14 @@ export type GcpBillingAccountConfig = {
 
 export type GaAccountId = (typeof GA_ACCOUNTS)[number]["accountId"];
 
-/** Free-tier-friendly Gateway model with reliable structured output */
-export const DEFAULT_MODEL = "openai/gpt-5-mini";
+/** Best writing of the models Vercel's free AI Gateway tier allowed when compared on live headlines (2026-12-22). */
+export const DEFAULT_MODEL = "openai/gpt-5.2";
+
+/** The Gateway answers with this model when the main one is rate limited, refused, or down. */
+export const FALLBACK_MODEL = "google/gemini-2.5-flash";
+
+/** Gemini's thinking would use up the output caps, so it runs without it. */
+const GOOGLE_OPTIONS = { thinkingConfig: { thinkingBudget: 0 } };
 
 /** Flag metrics in the daily email when used/limit is at or above this % */
 export const USAGE_WATCH_THRESHOLD = 50;
@@ -338,16 +346,20 @@ export function getModel() {
   return process.env.AI_MODEL?.trim() || DEFAULT_MODEL;
 }
 
-/** Keep GPT-5 mini reasoning low; preserve the Gemini override's token budget. */
-export function getBriefModelSettings(model = getModel()) {
-  if (model === DEFAULT_MODEL) return { model, reasoning: "low" as const };
+/** Low reasoning fits the 60-second deadline and output caps. */
+export function getBriefModelSettings(model = getModel()): {
+  model: string;
+  reasoning?: "low";
+  providerOptions: Record<string, Record<string, JSONValue>>;
+} {
   if (model.startsWith("google/")) {
-    return {
-      model,
-      providerOptions: { google: { thinkingConfig: { thinkingBudget: 0 } } },
-    };
+    return { model, providerOptions: { google: GOOGLE_OPTIONS } };
   }
-  return { model };
+  return {
+    model,
+    reasoning: "low" as const,
+    providerOptions: { gateway: { models: [FALLBACK_MODEL] }, google: GOOGLE_OPTIONS },
+  };
 }
 
 /** Must match the connected Blob store; public preserves existing installations. */

@@ -212,10 +212,10 @@ test("all five structured AI calls validate and enrich the daily brief", async (
   }
   t.mock.method(globalThis, "fetch", async (_input: string | URL | Request, init: RequestInit) => {
     assert.ok(init.signal);
-    assert.equal(new Headers(init.headers).get("ai-language-model-id"), "openai/gpt-5-mini");
+    assert.equal(new Headers(init.headers).get("ai-language-model-id"), "openai/gpt-5.2");
     const body = JSON.parse(String(init.body));
     assert.equal(body.reasoning, "low");
-    assert.equal(body.providerOptions?.google, undefined);
+    assert.deepEqual(body.providerOptions, { gateway: { models: ["google/gemini-2.5-flash"] }, google: { thinkingConfig: { thinkingBudget: 0 } } });
     assertStrictSchema(body.responseFormat.schema);
     const properties = body.responseFormat.schema.properties;
     let object: unknown;
@@ -235,7 +235,7 @@ test("all five structured AI calls validate and enrich the daily brief", async (
   });
   const brief = await generateDailyBrief(research);
   assert.equal(kinds.size, 5);
-  assert.equal(brief.model, "openai/gpt-5-mini");
+  assert.equal(brief.model, "openai/gpt-5.2");
   assert.equal(brief.people[0].items[0].sourceUrl, "https://example.com/post");
   // "High" is accepted despite its case; an unrecognized rating is dropped, not a schema failure.
   assert.equal(brief.people[0].items.length, 1);
